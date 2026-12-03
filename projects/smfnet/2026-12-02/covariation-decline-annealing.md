@@ -1,0 +1,257 @@
+---
+title: "Why sampled covariation falls late in training while likelihood improves: LR annealing degrades the joint (pattern loss and too-short accessible runs); a constant-LR floor prevents it; matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths"
+date: 2026-12-02
+project: smfnet
+agent: Claude Code
+status: draft
+sources:
+  - SMFNet branch nd_unet_figwig (dev remote), commits 02b85c5 (remasking), 3868976 (donated missingness), 2429897 (min_lr_fraction, train_mask_schedule, max_loss_weight); FIGWIG_TODO.md entries f877272 to 6e68ab9
+  - Analysis scripts and outputs under $SCRATCH/smfnet_figwig/ (coupling/, consistency/, residual/, residual_distance/, smf_scan/, remask/, donor/, variant_scan/, ckpt_avg/)
+  - Checkpoints in /scratch/users/diamant/smf_models/ (see Commands)
+  - User discussion, 2026-11-29 to 2026-12-02, including two pasted analyses from another agent (EMA-jitter hypothesis; finite-read noise explanation of corr-of-corr inflation)
+tags: [smfnet, fiberseq, smf, masked-diffusion, covariation, corr-of-corr, lr-schedule, annealing, early-stopping, checkpoint-averaging, remasking, conditional-consistency, metrics, calibration]
+---
+
+# Summary
+
+Plain masked discrete diffusion SMFNet models (2 kb GM12878 Fiber-seq, k=9 dilated attention
+U-Net, Muon + EMA, no emission head; and the ONT mESC SMF model with the same architecture)
+keep improving val likelihood at every mask rate for 400 epochs, but the covariation of their
+sampled reads gets worse after about epoch 100 (Fiber-seq) or 200 (SMF).
+
+- **The cause is the LR annealing.** The original runs anneal on a cosine to about 1% of peak
+  (Muon to 0.1%). A one-change rerun with the decay floored at 85% of each group's peak (run A)
+  shows no decline. A linear masking schedule with the ELBO weight capped at 10 (run B) still
+  declines, while having the best val loss of the three.
+- **Our headline metric over-rewarded models with stronger-than-real correlations.** The
+  matched-read residual corr-of-corr compares the model's pair correlations on a read-count-matched
+  sample. Inflating correlations shrinks the model's finite-read noise relative to signal, so the
+  score can exceed the pseudo-replicate (0.192 vs 0.188 for averaged run A checkpoints). Across 34
+  sample sets it tracks the samples' mean accessible run length (Spearman 0.95), past the observed
+  value. The all-reads score (all 1,024 model reads, nearly noise-free) is blind to correlation
+  size, and with it:
+  - the original's decline is real pattern loss (-0.0109 +/- 0.0010 from epoch 100 to 400);
+  - run A is flat after epoch 100, not improving (its matched "gain" of +0.0036 was inflation);
+  - averaged run A checkpoints and remasking mostly inflate rather than improve pattern.
+- **Practical conclusion:** do not anneal deeply. With the current schedule, stop near epochs
+  75-100 (Fiber-seq) or about 200 (SMF), which costs nothing on profile metrics. A constant LR
+  avoids the decline but does not beat that stopping point. Judge covariation with the all-reads
+  score for pattern and run-length Wasserstein for size, not the matched score alone.
+
+This extends [the 2026-09-29 note](../2026-09-29/positional-covariation-baselines-and-noise-matched-corr-of-corr.md),
+which had already found that the matched corr-of-corr is dominated by read-count noise and that
+the all-reads score is the cleaner pattern measure. That lesson was not applied here until the
+checkpoint-averaging result forced it.
+
+# Key Points
+
+- Ruled out as causes of the decline (all on the 2 kb original run, 1,000 val regions):
+  - **Conditional inconsistency.** Order-consistency (PMI_ij vs PMI_ji) and law-of-total-probability
+    tests both get more consistent with training, at every mask level.
+  - **Sampling steps and compounding.** 32 -> 128 steps does nothing. ReMDM remasking gives a
+    uniform small gain but the epoch gap stays (-0.015 to -0.017 under every sampler).
+  - **Missingness.** Sampling with real reads' missingness equals blanking afterwards (difference
+    0.0000 +/- 0.0002). The model does not use the missingness pattern.
+  - **Pure overfitting.** Covariation also falls on train regions: Fiber-seq -0.0096 (train) vs
+    -0.0150 (val), SMF -0.0065 vs -0.0192 (matched residual, epoch 100 to 400). There is a
+    growing train/val gap on top, and per-site profiles do overfit (SMF train profile Pearson
+    +0.023 while val is flat).
+- **Short-range coupling rises with training** (loss increase on a 32 bp block's masked calls when
+  a block 64 bp away is hidden: 0.00058 -> 0.00124 nats per call, epoch 100 to 400). This was an
+  early clue, but the distance breakdown later showed the decline does not sit where coupling grew.
+- **By separation** (matched residual, original, epoch 100 to 400): smallest at 0-50 bp (-0.012),
+  largest at 50-150 bp (-0.020, 9% of the bin's replicate value); SMF largest at 150-500 bp.
+- **Run A (LR floor 0.85)**: val loss equal to the original at epoch 100, then plateaus higher
+  (0.17989 vs 0.17912 at epoch 400). All-reads residual flat after epoch 100 (-0.0006 +/- 0.0007).
+  Accessible runs grow too long (mean 3.14 vs observed 2.96).
+- **Run B (linear schedule, cap 10)**: best val loss at every epoch and mask rate (0.17894 at
+  epoch 400) but declines like the original (all-reads -0.0103 +/- 0.0009). Better likelihood did
+  not buy better samples.
+- **Checkpoint averaging** (the EMA-jitter hypothesis from another agent): averaging run A's late
+  checkpoints raises val loss (0.18034 to 0.18087), so the uniform val-loss gap is not EMA jitter.
+  Averaging the original's annealed checkpoints (epochs 300-400) is a real recovery: all-reads
+  +0.0095 +/- 0.0004 vs its epoch 400, and accessible runs back to the observed length (3.00).
+- **Run-length Wasserstein agrees with corr-of-corr while samples are under-clustered, and
+  disagrees once they overshoot**; across all 34 sets the two are uncorrelated (Spearman 0.01).
+  It is a two-sided check the matched corr-of-corr lacks.
+
+# Details
+
+## Setup
+
+All 2 kb runs share the original command (`$SCRATCH/smfnet_figwig/train_k9_dilated_fiber_2kb.sh`):
+GM12878 Fiber-seq through the figwig loader, 2,114 bp regions with 2,048 bp crops, k=9 attention
+U-Net with dilated fine down convs, frozen AlphaGenome encoder, Muon (lr 0.01) + EMA 0.999,
+256 regions x 32 reads, 400 epochs (470 steps per epoch), checkpoints every 25 epochs. No
+emission head (plain discrete diffusion; the user preferred this for reasoning, and SMF, which
+never had an emission head, shows the same problem). Val chromosomes chr8, chr20; train-region
+checks use chr2, chr4 loaded as the "val" split so they get the same windowing and filters.
+
+Sample metrics: 1,000 val regions, 1,024 reads per region, 32 tau-leap steps, standard metrics
+plus residual corr-of-corr (pair correlations minus the train-set positional pair baseline, i.e.
+the generic nucleosome pattern). Differences are paired over regions (mean +/- SE).
+
+## Conditional consistency tests
+
+`$SCRATCH/smfnet_figwig/consistency/conditional_consistency.py` (fp32, no TF32; 1,000 regions, K = 8).
+From real reads under the training noise:
+
+- **Order test:** for masked called sites i, j = i + d, PMI_ij = log p(j | i) - log p(j) vs
+  PMI_ji. |delta|/|PMI| at 4 bp: 0.236 (epoch 25), 0.195 (100), 0.171 (400). Correlation of
+  PMI_ij with PMI_ji at 4 bp 0.970 -> 0.985.
+- **Law of total probability:** fill a share of masked called sites from the model (1 or 4
+  sub-steps), average the remaining sites' predictions over K draws, compare with the one-step
+  prediction. Squared deviation (rho 0.5, 4 sub-steps): 3.5e-4 -> 3.0e-4 -> 2.4e-4. A first
+  version that also filled non-eligible sites grossly overstated the deviation.
+
+Both improve with training, so local consistency does not explain the decline. They are one- or
+few-step tests from real context; full trajectories from all-masked are untested by them.
+
+## Epoch optimum, both datasets
+
+| epoch | Fiber-seq residual (matched), vs e100 | Fiber-seq profile Pearson | SMF residual (matched), vs e100 | SMF profile Pearson |
+|---|---|---|---|---|
+| 25 | -0.0062 | -0.0041 | -0.0051 | -0.0088 |
+| 75 | -0.0004 | -0.0007 | -0.0024 | -0.0019 |
+| 100 | 0.169 | 0.933 | 0.263 | 0.862 |
+| 200 | -0.0020 | -0.0003 | -0.0024 | +0.0024 |
+| 400 | -0.0150 | -0.0012 | -0.0192 | +0.0007 |
+
+## Training-side runs
+
+Script `$SCRATCH/smfnet_figwig/train_2kb_variant.{sh,sbatch}`, code commit 2429897:
+`model.cfg.min_lr_fraction` (cosine floor as a fraction of each parameter group's own LR; unset
+keeps the old lr/100 for every group) and `model.cfg.train_mask_schedule` / `max_loss_weight`
+(training loss only; validation, its mask-rate bins and sampling stay cosine). The 85% floor was
+chosen because the original's LR at its best checkpoint (epoch 100) was 87% of peak.
+
+![Residual corr-of-corr over training, matched vs all-reads](covariation-decline-annealing/epoch_scan_matched_vs_all_reads.png)
+
+*With matched reads (left) run A looks like it keeps improving; with all 1,024 model reads (right)
+it is flat after epoch 100 while the original and run B decline, so the floor prevents the loss
+but the apparent gain was correlation inflation.*
+
+All-reads residual corr-of-corr, paired over regions:
+
+| comparison | matched | all-reads |
+|---|---|---|
+| original e400 - e100 | -0.0150 +/- 0.0008 | -0.0109 +/- 0.0010 |
+| run B e400 - e100 | -0.0123 | -0.0103 +/- 0.0009 |
+| run A e400 - its e100 | +0.0036 | -0.0006 +/- 0.0007 |
+| run A e400 - original e100 | +0.0038 | -0.0009 +/- 0.0007 |
+| run A average e300-400 - run A e400 | +0.0191 | -0.0007 +/- 0.0005 |
+| original average e300-400 - original e400 | +0.0135 | +0.0095 +/- 0.0004 |
+| remask 0.05 / 128 steps - plain, epoch 100 | +0.0107 | +0.0024 +/- 0.0005 |
+
+## Why the matched score inflates
+
+The metric reduces the model sample to the read count of the observed half it is scored against,
+and the replicate is the other observed half, so all three carry finite-read noise sigma^2 in
+their pair correlations. If the model's true correlations are alpha times the data's, the
+expected score is Var(rho) / sqrt((Var(rho) + sigma^2/alpha^2)(Var(rho) + sigma^2)): alpha > 1
+raises it above the replicate (limit sqrt(0.188) = 0.43), alpha < 1 lowers it. Over-clustered
+samples (longer accessible runs) behave like alpha > 1. This explanation came from another
+agent's analysis; the code check (`src/smf_net/evaluation/metrics.py`, `_prepare_matched_samples`) confirms the noise structure. The all-reads score keeps model noise near zero and
+is invariant to alpha in practice (averaging changed it by < 0.001).
+
+![Matched corr-of-corr vs accessible run length](covariation-decline-annealing/corr_of_corr_vs_run_length.png)
+
+*Across 34 val sample sets, matched residual corr-of-corr rises almost monotonically with the
+samples' mean accessible run length, and keeps rising past the observed length (dashed) and the
+pseudo-replicate (dotted).*
+
+Mean accessible (0) run length in samples, observed 2.96: original e100 2.98, e400 2.76; run A
+e400 3.14; run A average e300-400 3.55; original average e300-400 3.00; remask 0.05/128 at e100
+3.21.
+
+## Interpretation (inferred)
+
+Low-LR fine-tuning improves likelihood but makes the joint worse: samples fragment (accessible
+runs too short) and lose pair-correlation pattern, on train and val regions alike, with an extra
+generalisation gap on val. Why annealing does this is unresolved; it is the open research
+question the user flagged (a possible flaw in the masked diffusion objective). Run B shows val
+loss and sample covariation can disagree even without annealing differences.
+
+# Related Notes
+
+- [Train-set positional baselines and noise-matched corr-of-corr](../2026-09-29/positional-covariation-baselines-and-noise-matched-corr-of-corr.md): Source of the residual metric and the earlier finding that matched corr-of-corr is noise-limited and all-reads is the cleaner pattern score; this note's metric artifact is the same mechanism.
+- [GCH overfitting, regularization, EMA and sampling-length experiments](../2026-10-07/regularization-ema-sampling-experiments.md): Earlier overfitting and EMA results on SMF; background for the train/val comparison.
+- [Do SMFNet models memorize training regions' DNA?](../2026-11-08/memorization.md): Prior train-vs-val loss analysis by mask rate.
+- [GM12878 Fiber-seq through the figwig loader](../2026-11-11/fiberseq-figwig-unet-vs-cnn.md): Introduces the 2 kb original run investigated here.
+- [Additive emission head](../2026-11-15/fiberseq-additive-emission-head.md): The additive model is not used here; repeating the epoch scan on it is a next step.
+- [Long-range evaluation suite](../2026-11-16/long-range-evaluation-suite.md): Same period; its pair test found models flat across checkpoints, consistent with this note's emphasis on local joint structure.
+
+# Open Questions
+
+- Why does annealing degrade the joint while improving likelihood? Candidate directions: what the
+  low-LR phase fits (low-mask-rate conditionals?), train/val split of the effect, and whether a
+  proper joint score (e.g. split-half amplitude and error, below) moves with val loss at all.
+- Does a short run with an LR floor (e.g. 100 epochs at constant LR) reach the epoch-100 quality,
+  enabling much faster training? Untested.
+- Does an intermediate floor (20-30%) or annealing followed by checkpoint averaging give the best
+  calibrated samples? The original's epoch 300-400 average looked well calibrated.
+- Combined run (LR floor 0.85 + linear cap 10, job 54480661) is training; scan it with
+  `SCAN_RUNS=lrfloor085_linear_w10`.
+- A size-aware covariation score: split-half amplitude ratio gamma, noise-debiased pattern
+  correlation, and E[(r_m1 - r_o1)(r_m2 - r_o2)] as an unbiased squared error (proposed, not built).
+- Does the same hold for the additive-head model and for 16 kb models? Not yet checked.
+
+# Commands
+
+Environment for every Python call:
+
+```bash
+export PATH=/share/software/user/open/pixi/0.53.0/bin:$PATH PIXI_CACHE_DIR=$SCRATCH/pixi-cache CONDA_OVERRIDE_CUDA=12.0
+PIXI="pixi run --frozen --manifest-path $HOME/repos/SMFNet_unet_figwig/pyproject.toml"
+```
+
+Pinned worktrees: `~/repos/SMFNet_unet_figwig_runs` (4ee2e19; epoch scans, residual, coupling,
+consistency), `_remask` (02b85c5), `_donor` (3868976), `_train2` (2429897; training runs, variant
+scan, averaging). Model dirs: `/scratch/users/diamant/smf_models/GM12878_fiberseq_figwig_alphagenome_unet_attn_muon_ema_k9_dilated{,_lrfloor085,_linear_w10,_lrfloor085_linear_w10}`
+and `ONT_mESC_alphagenome_unet_attn_muon_ema_k9_dilated`.
+
+```bash
+cd $SCRATCH/smfnet_figwig
+# coupling and consistency (owners)
+sbatch coupling/coupling.sbatch                     # 54026275
+sbatch consistency/consistency.sbatch               # 54102429
+$PIXI python consistency/combine.py consistency/consistency_e{24,49,74,99,199,299,399}.tsv [--by-t]
+# epoch scans: Fiber-seq early epochs, train regions; SMF val and train
+sbatch eval_2kb_early_scan.sbatch                   # 54101394
+sbatch eval_2kb_train_scan.sbatch                   # 54246871
+sbatch smf_scan/sample.sbatch; sbatch smf_scan/metrics.sbatch          # 54103677, 54107133 (rerun with CONDA_OVERRIDE_CUDA)
+sbatch smf_scan/sample_train.sbatch; sbatch smf_scan/metrics_train.sbatch  # 54246886, 54246892
+# samplers
+sbatch remask/remask.sbatch                         # 54251720
+sbatch donor/donor.sbatch; sbatch donor/posthoc.sbatch                 # 54330674, 54330676
+# distance bins
+sbatch residual_distance/residual_by_distance.sbatch                   # 54330524
+sbatch residual_distance/residual_by_distance_variants.sbatch          # 54480045
+# training runs (btrippe,hns; ~13.5 h each on H100)
+sbatch -J smfnet_2kb_lrfloor085 train_2kb_variant.sbatch lrfloor085 "model.cfg.min_lr_fraction=0.85"     # 54336866
+sbatch -J smfnet_2kb_linear_w10 train_2kb_variant.sbatch linear_w10 "model.cfg.train_mask_schedule=linear model.cfg.max_loss_weight=10"  # 54336868
+sbatch -J smfnet_2kb_lrfloor085_linear_w10 train_2kb_variant.sbatch lrfloor085_linear_w10 "model.cfg.min_lr_fraction=0.85 model.cfg.train_mask_schedule=linear model.cfg.max_loss_weight=10"  # 54480661
+# variant epoch scan (owners; some tasks rerun on the interactive H100 with SLURM_ARRAY_TASK_ID=i bash scan.sbatch)
+sbatch variant_scan/scan.sbatch                     # 54472766
+$PIXI python variant_scan/summarize.py
+# checkpoint averaging (interactive H100; VAL_FASTA overrides the original run's moved FASTA path)
+bash ckpt_avg/run_all.sh
+VAL_FASTA=/scratch/groups/btrippe/ndiamant/reference/hg38.fa $PIXI python ckpt_avg/average_and_score.py RUN_DIR OUT.ckpt E1 E2 ...
+# figures
+$PIXI python note_figs/make_figs.py
+```
+
+Deviations: the first SMF metrics job failed (pixi needs `CONDA_OVERRIDE_CUDA` on CPU nodes);
+two local scan tasks failed because the interactive GPU is exclusive-process (run one at a time);
+two coupling tasks were rerun locally.
+
+# Sources
+
+- `src/smf_net/evaluation/metrics.py`, `src/smf_net/evaluation/covariation.py` (matched-sample
+  preparation, all-reads comparison) on branch nd_unet_figwig of kundajelab/SMFNet-dev.
+- `FIGWIG_TODO.md` on nd_unet_figwig, entries from 2026-11-29 to 2026-12-02 (commits f877272,
+  ca86465, 604a726, 8b8b19e, 88f22d9, 0be295e, 61754a3, 08fa23e, d6b0ff5, dea2320, 6e68ab9).
+- Summaries: `$SCRATCH/smfnet_figwig/{consistency/summary.txt, smf_scan/summary.txt, remask/summary.txt, donor/summary.txt, variant_scan/summary.txt, residual_distance/summary_variants.txt, ckpt_avg/summary.txt}`.
+- ReMDM remasking: Wang et al., "Remasking Discrete Diffusion Models with Inference-Time Scaling" (2025), https://arxiv.org/abs/2503.00307.
+- Masked diffusion ELBO weighting: Shi et al., "Simplified and Generalized Masked Diffusion for Discrete Data" (2024), https://arxiv.org/abs/2406.04329.
+- Figure script: [make_figs.py](covariation-decline-annealing/make_figs.py).
