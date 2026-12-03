@@ -1,5 +1,5 @@
 ---
-title: "Why sampled covariation falls late in training while likelihood improves: LR annealing degrades the joint (pattern loss and too-short accessible runs); a constant-LR floor prevents it; matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths"
+title: "Why sampled covariation falls late in training while likelihood improves: LR annealing overfits region-specific co-variation (pattern lost on held-out regions, kept on train) and miscalibrates run lengths, in Fiber-seq and SMF; a constant-LR floor prevents it (Fiber-seq); matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths"
 date: 2026-12-02
 project: smfnet
 agent: Claude Code
@@ -9,7 +9,7 @@ sources:
   - Analysis scripts and outputs under $SCRATCH/smfnet_figwig/ (coupling/, consistency/, residual/, residual_distance/, smf_scan/, remask/, donor/, variant_scan/, ckpt_avg/)
   - Checkpoints in /scratch/users/diamant/smf_models/ (see Commands)
   - User discussion, 2026-11-29 to 2026-12-02, including two pasted analyses from another agent (EMA-jitter hypothesis; finite-read noise explanation of corr-of-corr inflation)
-tags: [smfnet, fiberseq, smf, masked-diffusion, covariation, corr-of-corr, lr-schedule, annealing, early-stopping, checkpoint-averaging, remasking, conditional-consistency, metrics, calibration]
+tags: [smfnet, fiberseq, smf, masked-diffusion, overfitting, covariation, corr-of-corr, lr-schedule, annealing, early-stopping, checkpoint-averaging, remasking, conditional-consistency, metrics, calibration]
 ---
 
 # Summary
@@ -33,6 +33,18 @@ sampled reads gets worse after about epoch 100 (Fiber-seq) or 200 (SMF).
   - the original's decline is real pattern loss (-0.0109 +/- 0.0010 from epoch 100 to 400);
   - run A is flat after epoch 100, not improving (its matched "gain" of +0.0036 was inflation);
   - averaged run A checkpoints and remasking mostly inflate rather than improve pattern.
+- **The pattern loss is held-out only; the size change is not** (added 2026-12-02, after the first
+  version of this note). On train regions the all-reads residual holds (Fiber-seq +0.0008 +/-
+  0.0008) or improves (SMF +0.0099 +/- 0.0013) from epoch 100 to 400, while it falls on val
+  (-0.0109, -0.0129). So annealing fits region-specific co-variation that does not transfer. What
+  train and val share is the run-length change, which is what pulled the matched score down on
+  train regions. The first version of this note, based on the matched score, said the decline was
+  mostly shared between train and val; that was wrong.
+- **SMF fits the same explanation** except for which runs move: the all-reads score shows real
+  held-out pattern loss and no checkpoint approaches the replicate (no inflation), but annealing
+  shortens the occupied runs, which were already too short (47.96 -> 47.21, observed 53.02;
+  Wasserstein +0.68), where Fiber-seq shortens the accessible runs. Whether an LR floor also fixes
+  SMF is being tested (see Open Questions).
 - **Practical conclusion:** do not anneal deeply. With the current schedule, stop near epochs
   75-100 (Fiber-seq) or about 200 (SMF), which costs nothing on profile metrics. A constant LR
   avoids the decline but does not beat that stopping point. Judge covariation with the all-reads
@@ -52,10 +64,12 @@ checkpoint-averaging result forced it.
     uniform small gain but the epoch gap stays (-0.015 to -0.017 under every sampler).
   - **Missingness.** Sampling with real reads' missingness equals blanking afterwards (difference
     0.0000 +/- 0.0002). The model does not use the missingness pattern.
-  - **Pure overfitting.** Covariation also falls on train regions: Fiber-seq -0.0096 (train) vs
-    -0.0150 (val), SMF -0.0065 vs -0.0192 (matched residual, epoch 100 to 400). There is a
-    growing train/val gap on top, and per-site profiles do overfit (SMF train profile Pearson
-    +0.023 while val is flat).
+  - ~~Pure overfitting~~ (corrected). The matched score falls on train regions too (Fiber-seq
+    -0.0096 vs val -0.0150, SMF -0.0065 vs -0.0192), which first looked like a decline shared by
+    train and val. The all-reads score says otherwise: on train the pattern holds or improves, so
+    the pattern loss is a generalisation gap and the train-side matched decline is run-length
+    (size) change. Per-site profiles overfit too (SMF train profile Pearson +0.023 while val is
+    flat). See "Train vs val regions, both datasets" below.
 - **Short-range coupling rises with training** (loss increase on a 32 bp block's masked calls when
   a block 64 bp away is hidden: 0.00058 -> 0.00124 nats per call, epoch 100 to 400). This was an
   early clue, but the distance breakdown later showed the decline does not sit where coupling grew.
@@ -164,11 +178,31 @@ Mean accessible (0) run length in samples, observed 2.96: original e100 2.98, e4
 e400 3.14; run A average e300-400 3.55; original average e300-400 3.00; remask 0.05/128 at e100
 3.21.
 
+## Train vs val regions, both datasets
+
+Paired over 1,000 regions, epoch 400 minus epoch 100 (`$SCRATCH/smfnet_figwig/smf_check/`:
+`all_reads.py` and `fiber_train.py`, outputs `summary.txt` and `fiber_train.txt`; no new
+sampling, these read the epoch scans' `metrics.tsv` files). Run lengths are in the metric's units
+(sites); 1 is occupied, 0 accessible.
+
+| | Fiber-seq val | Fiber-seq train | SMF val | SMF train |
+|---|---|---|---|---|
+| matched residual | -0.0150 +/- 0.0008 | -0.0096 +/- 0.0008 | -0.0192 +/- 0.0016 | -0.0065 +/- 0.0015 |
+| all-reads residual | **-0.0109 +/- 0.0010** | **+0.0008 +/- 0.0008** | **-0.0129 +/- 0.0014** | **+0.0099 +/- 0.0013** |
+| accessible run mean (observed) | 2.98 -> 2.76 (2.96) | 2.73 -> 2.52 (2.72) | 24.17 -> 23.46 (23.63) | 24.90 -> 24.10 (24.69) |
+| occupied run mean (observed) | 21.36 -> 21.75 (23.01) | 21.35 -> 21.87 (22.78) | 47.96 -> 47.21 (53.02) | 47.35 -> 46.44 (52.07) |
+| occupied run Wasserstein | +0.010 +/- 0.037 | -0.257 +/- 0.034 | +0.678 +/- 0.053 | +0.734 +/- 0.054 |
+
+In SMF the all-reads residual is flat to epoch 200 (-0.0012 +/- 0.0008) and falls once the LR is
+low (e300 -0.0086, e400 -0.0129), the same timing as the matched score. The run-length means shift
+the same way on train and val in both datasets; the pattern change does not.
+
 ## Interpretation (inferred)
 
-Low-LR fine-tuning improves likelihood but makes the joint worse: samples fragment (accessible
-runs too short) and lose pair-correlation pattern, on train and val regions alike, with an extra
-generalisation gap on val. Why annealing does this is unresolved; it is the open research
+Low-LR fine-tuning improves likelihood but makes held-out samples worse in two separable ways. It
+fits region-specific co-variation that holds on training regions but not on new ones (all-reads
+pattern up or flat on train, down on val), and it shifts run lengths on every region (Fiber-seq:
+accessible runs too short; SMF: occupied runs, already too short, get shorter). Why annealing does this is unresolved; it is the open research
 question the user flagged (a possible flaw in the masked diffusion objective). Run B shows val
 loss and sample covariation can disagree even without annealing differences.
 
@@ -192,6 +226,11 @@ loss and sample covariation can disagree even without annealing differences.
   calibrated samples? The original's epoch 300-400 average looked well calibrated.
 - Combined run (LR floor 0.85 + linear cap 10, job 54480661) is training; scan it with
   `SCAN_RUNS=lrfloor085_linear_w10`.
+- Does the LR floor fix SMF? SMF run with `min_lr_fraction=0.85` (job 54489080, ~13.5 h) is
+  training; checkpoint averaging of the SMF run's annealed epochs 300-400 and 350-400 (job
+  54489094) is running. Results to be added here.
+- Does run A (Fiber-seq LR floor) keep the train-region pattern flat, i.e. does the floor work by
+  preventing the overfitting? Needs run A sampled on train regions (not yet run).
 - A size-aware covariation score: split-half amplitude ratio gamma, noise-debiased pattern
   correlation, and E[(r_m1 - r_o1)(r_m2 - r_o2)] as an unbiased squared error (proposed, not built).
 - Does the same hold for the additive-head model and for 16 kb models? Not yet checked.
@@ -231,6 +270,13 @@ sbatch residual_distance/residual_by_distance_variants.sbatch          # 5448004
 sbatch -J smfnet_2kb_lrfloor085 train_2kb_variant.sbatch lrfloor085 "model.cfg.min_lr_fraction=0.85"     # 54336866
 sbatch -J smfnet_2kb_linear_w10 train_2kb_variant.sbatch linear_w10 "model.cfg.train_mask_schedule=linear model.cfg.max_loss_weight=10"  # 54336868
 sbatch -J smfnet_2kb_lrfloor085_linear_w10 train_2kb_variant.sbatch lrfloor085_linear_w10 "model.cfg.min_lr_fraction=0.85 model.cfg.train_mask_schedule=linear model.cfg.max_loss_weight=10"  # 54480661
+# SMF LR floor (btrippe,hns; same command as train_eval_k9_dilated.sh, code 2429897; resolved
+# config diffed against the original's .hydra/config.yaml: only new fields at their defaults)
+sbatch -J smfnet_smf_lrfloor085 smf_variant/train_smf_variant.sbatch lrfloor085 "model.cfg.min_lr_fraction=0.85"  # 54489080
+# SMF checkpoint averages, sampled and scored like smf_scan/ (owners)
+sbatch smf_avg/smf_avg.sbatch                       # 54489094
+# train vs val all-reads check (reads existing metrics.tsv)
+$PIXI python smf_check/all_reads.py; $PIXI python smf_check/fiber_train.py
 # variant epoch scan (owners; some tasks rerun on the interactive H100 with SLURM_ARRAY_TASK_ID=i bash scan.sbatch)
 sbatch variant_scan/scan.sbatch                     # 54472766
 $PIXI python variant_scan/summarize.py
