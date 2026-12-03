@@ -43,8 +43,11 @@ sampled reads gets worse after about epoch 100 (Fiber-seq) or 200 (SMF).
 - **SMF fits the same explanation** except for which runs move: the all-reads score shows real
   held-out pattern loss and no checkpoint approaches the replicate (no inflation), but annealing
   shortens the occupied runs, which were already too short (47.96 -> 47.21, observed 53.02;
-  Wasserstein +0.68), where Fiber-seq shortens the accessible runs. Whether an LR floor also fixes
-  SMF is being tested (see Open Questions).
+  Wasserstein +0.68), where Fiber-seq shortens the accessible runs. Averaging the SMF run's
+  annealed checkpoints (epochs 300-400) recovers 70% of the lost pattern (all-reads +0.0090 +/-
+  0.0005 vs epoch 400; epoch 100 is +0.0129) and lengthens the occupied runs (+0.70; occupied
+  Wasserstein -0.57), at a small val-loss cost (0.29271 vs 0.29229), as for Fiber-seq. Whether an
+  LR floor also fixes SMF is being tested (see Open Questions).
 - **Practical conclusion:** do not anneal deeply. With the current schedule, stop near epochs
   75-100 (Fiber-seq) or about 200 (SMF), which costs nothing on profile metrics. A constant LR
   avoids the decline but does not beat that stopping point. Judge covariation with the all-reads
@@ -227,8 +230,15 @@ loss and sample covariation can disagree even without annealing differences.
 - Combined run (LR floor 0.85 + linear cap 10, job 54480661) is training; scan it with
   `SCAN_RUNS=lrfloor085_linear_w10`.
 - Does the LR floor fix SMF? SMF run with `min_lr_fraction=0.85` (job 54489080, ~13.5 h) is
-  training; checkpoint averaging of the SMF run's annealed epochs 300-400 and 350-400 (job
-  54489094) is running. Results to be added here.
+  training. (SMF checkpoint averaging, job 54489094, is done: see Key Points and
+  `$SCRATCH/smfnet_figwig/smf_avg/summary.txt`; the epoch 350-400 average gains only +0.0020.)
+- Is the memorization of molecules (reads) or of regions (DNA)? A Fiber-seq run holding out 20% of
+  molecules at every region (commit 227b7a6, `data.cfg.molecule_holdout_fraction=0.2`; job
+  54508372, otherwise the original 2 kb command) is queued. Scoring it at training regions on kept
+  vs held-out molecules (`molecule_set=kept|held_out`, same regions) separates the two: molecule
+  memorization shows as kept beating held-out at the same regions; region memorization as both
+  beating val regions. A chr20 check gave identical regions in every set, about 100 kept and 25
+  held-out molecules per median window (19.8% held out).
 - Does run A (Fiber-seq LR floor) keep the train-region pattern flat, i.e. does the floor work by
   preventing the overfitting? Needs run A sampled on train regions (not yet run).
 - A size-aware covariation score: split-half amplitude ratio gamma, noise-debiased pattern
@@ -275,6 +285,9 @@ sbatch -J smfnet_2kb_lrfloor085_linear_w10 train_2kb_variant.sbatch lrfloor085_l
 sbatch -J smfnet_smf_lrfloor085 smf_variant/train_smf_variant.sbatch lrfloor085 "model.cfg.min_lr_fraction=0.85"  # 54489080
 # SMF checkpoint averages, sampled and scored like smf_scan/ (owners)
 sbatch smf_avg/smf_avg.sbatch                       # 54489094
+# molecule hold-out run (code 227b7a6, worktree ~/repos/SMFNet_unet_figwig_holdout; btrippe,hns)
+sbatch -J smfnet_2kb_holdout20 train_2kb_holdout.sbatch holdout20 "data.cfg.molecule_holdout_fraction=0.2"  # 54508372
+$PIXI python holdout/check_sets.py chr20 0.2      # sets cover the same regions; run with PYTHONPATH=<holdout worktree>/src
 # train vs val all-reads check (reads existing metrics.tsv)
 $PIXI python smf_check/all_reads.py; $PIXI python smf_check/fiber_train.py
 # variant epoch scan (owners; some tasks rerun on the interactive H100 with SLURM_ARRAY_TASK_ID=i bash scan.sbatch)
