@@ -1,5 +1,5 @@
 ---
-title: "Why sampled covariation falls late in training while likelihood improves: LR annealing overfits region-specific co-variation (pattern lost on held-out regions, kept on train) and miscalibrates run lengths, in Fiber-seq and SMF; a constant-LR floor prevents it (Fiber-seq); matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths"
+title: "Why sampled covariation falls late in training while likelihood improves: LR annealing degrades the held-out co-variation pattern and miscalibrates run lengths, in Fiber-seq and SMF; an 85% LR floor prevents it in both; models memorize regions, not molecules, but they fit training regions with or without annealing; matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths"
 date: 2026-12-02
 project: smfnet
 agent: Claude Code
@@ -9,7 +9,7 @@ sources:
   - Analysis scripts and outputs under $SCRATCH/smfnet_figwig/ (coupling/, consistency/, residual/, residual_distance/, smf_scan/, remask/, donor/, variant_scan/, ckpt_avg/)
   - Checkpoints in /scratch/users/diamant/smf_models/ (see Commands)
   - User discussion, 2026-11-29 to 2026-12-02, including two pasted analyses from another agent (EMA-jitter hypothesis; finite-read noise explanation of corr-of-corr inflation)
-tags: [smfnet, fiberseq, smf, masked-diffusion, overfitting, covariation, corr-of-corr, lr-schedule, annealing, early-stopping, checkpoint-averaging, remasking, conditional-consistency, metrics, calibration]
+tags: [smfnet, fiberseq, smf, masked-diffusion, overfitting, memorization, molecule-holdout, covariation, corr-of-corr, lr-schedule, annealing, early-stopping, checkpoint-averaging, remasking, conditional-consistency, metrics, calibration]
 ---
 
 # Summary
@@ -21,8 +21,11 @@ sampled reads gets worse after about epoch 100 (Fiber-seq) or 200 (SMF).
 
 - **The cause is the LR annealing.** The original runs anneal on a cosine to about 1% of peak
   (Muon to 0.1%). A one-change rerun with the decay floored at 85% of each group's peak (run A)
-  shows no decline. A linear masking schedule with the ELBO weight capped at 10 (run B) still
-  declines, while having the best val loss of the three.
+  shows no decline, in Fiber-seq and in SMF (added 2026-12-04: SMF all-reads -0.0001 +/- 0.0009
+  from epoch 100 to 400 vs -0.0129 annealed). In both it matches, not beats, stopping the annealed
+  run at epoch 100, and costs val loss (Fiber-seq 0.17989 vs 0.17912, SMF 0.29468 vs 0.29228). A
+  linear masking schedule with the ELBO weight capped at 10 (run B) still declines, while having
+  the best val loss of the three.
 - **Our headline metric over-rewarded models with stronger-than-real correlations.** The
   matched-read residual corr-of-corr compares the model's pair correlations on a read-count-matched
   sample. Inflating correlations shrinks the model's finite-read noise relative to signal, so the
@@ -39,15 +42,27 @@ sampled reads gets worse after about epoch 100 (Fiber-seq) or 200 (SMF).
   (-0.0109, -0.0129). So annealing fits region-specific co-variation that does not transfer. What
   train and val share is the run-length change, which is what pulled the matched score down on
   train regions. The first version of this note, based on the matched score, said the decline was
-  mostly shared between train and val; that was wrong.
+  mostly shared between train and val; that was wrong. But fitting training regions is not what
+  annealing adds (added 2026-12-04): under the 85% floor, training regions improve as much or more
+  (all-reads, epoch 100 to 400: Fiber-seq +0.0086 vs +0.0008 annealed; SMF +0.0110 vs +0.0099)
+  while val stays flat. The train/val gap grows with either schedule; only annealing makes the
+  held-out pattern fall.
+- **Memorization is of regions, not molecules** (added 2026-12-04; Fiber-seq run holding out 20%
+  of molecules at every region). Molecules never trained on score the same as trained ones at the
+  same training regions, in loss (+0.00008 +/- 0.00003 per masked call at epoch 400, against the
+  original run that saw both sets) and in samples (all-reads kept - held-out -0.0006 +/- 0.0020).
+  What is region-specific: the loss advantage of training regions over val regions grows during
+  annealing (+0.00016 +/- 0.00004 from epoch 200 to 400, 15% of annealing's val-loss gain), and the
+  held-out-molecule pattern falls less at training regions (-0.0025 +/- 0.0007) than at val regions
+  (-0.0108). Under the LR floor the region loss advantage grows too (+0.00010 +/- 0.00003).
 - **SMF fits the same explanation** except for which runs move: the all-reads score shows real
   held-out pattern loss and no checkpoint approaches the replicate (no inflation), but annealing
   shortens the occupied runs, which were already too short (47.96 -> 47.21, observed 53.02;
   Wasserstein +0.68), where Fiber-seq shortens the accessible runs. Averaging the SMF run's
   annealed checkpoints (epochs 300-400) recovers 70% of the lost pattern (all-reads +0.0090 +/-
   0.0005 vs epoch 400; epoch 100 is +0.0129) and lengthens the occupied runs (+0.70; occupied
-  Wasserstein -0.57), at a small val-loss cost (0.29271 vs 0.29229), as for Fiber-seq. Whether an
-  LR floor also fixes SMF is being tested (see Open Questions).
+  Wasserstein -0.57), at a small val-loss cost (0.29271 vs 0.29229), as for Fiber-seq. The 85% LR
+  floor also keeps the SMF occupied runs from shortening (Wasserstein -0.08 vs +0.68 annealed).
 - **Practical conclusion:** do not anneal deeply. With the current schedule, stop near epochs
   75-100 (Fiber-seq) or about 200 (SMF), which costs nothing on profile metrics. A constant LR
   avoids the decline but does not beat that stopping point. Judge covariation with the all-reads
@@ -200,14 +215,68 @@ In SMF the all-reads residual is flat to epoch 200 (-0.0012 +/- 0.0008) and fall
 low (e300 -0.0086, e400 -0.0129), the same timing as the matched score. The run-length means shift
 the same way on train and val in both datasets; the pattern change does not.
 
+## SMF LR floor (added 2026-12-04)
+
+`ONT_mESC_alphagenome_unet_attn_muon_ema_k9_dilated_lrfloor085` (`model.cfg.min_lr_fraction=0.85`,
+otherwise the original SMF command), scanned like the original (`smf_variant/scan.sbatch`, summary
+`smf_variant/summary.txt`). Paired over 1,000 active regions, epoch 400 minus 100:
+
+| | original val | floor val | original train | floor train |
+|---|---|---|---|---|
+| all-reads residual | -0.0129 +/- 0.0014 | -0.0001 +/- 0.0009 | +0.0099 +/- 0.0013 | +0.0110 +/- 0.0010 |
+| matched residual | -0.0192 +/- 0.0016 | -0.0001 +/- 0.0013 | -0.0065 +/- 0.0015 | +0.0062 +/- 0.0013 |
+| occupied run mean | -0.91 | +0.20 | -0.98 | +0.16 |
+| occupied run Wasserstein | +0.68 | -0.08 | +0.73 | -0.11 |
+| profile Pearson | +0.0007 | -0.0016 | +0.0228 | +0.0138 |
+
+Val loss: original 0.29520 (e100) -> 0.29228 (e400); floor 0.29554 -> 0.29468. At epoch 400 the
+floor beats the annealed run by +0.0128 (all-reads) and ties the annealed epoch 100 (+0.0001).
+
+## Molecule hold-out (added 2026-12-04)
+
+Run `GM12878_fiberseq_figwig_alphagenome_unet_attn_muon_ema_k9_dilated_holdout20` (code 227b7a6,
+`data.cfg.molecule_holdout_fraction=0.2`: each molecule held out at random per chromosome, every
+split's reads drawn from the kept 80%, regions chosen over all molecules so both sets cover the
+same regions; val loss 0.17943 at epoch 400 vs the original's 0.17912).
+
+Loss (`holdout/score_sets.py`): training regions (chr2, chr4, 2,679 regions) and val regions
+(chr8, chr20, 2,272), kept only if the centred window has at least 32 held-out molecules (so items
+draw 32 distinct reads), scored on kept and on held-out molecules with the same batches and masks.
+The kept vs held-out gaps (about -0.0002 at training and +0.0007 at val regions) are the same in
+the original run, which saw both sets, so they are differences between the molecule draws.
+Against that control, never having seen a molecule costs +0.00007 +/- 0.00003 (epoch 100) and
++0.00008 +/- 0.00003 (epoch 400) per masked call at training regions (+0.00002 to +0.00004 at val
+regions, where neither set was seen). The region effect, change since epoch 100 of (val - train
+regions) on held-out molecules:
+
+| epoch | 25 | 100 | 150 | 200 | 250 | 300 | 350 | 400 |
+|---|---|---|---|---|---|---|---|---|
+| hold-out run (annealed) | +0.00003 | 0 | -0.00001 | +0.00006 | +0.00007 | +0.00013 | +0.00016 | +0.00016 +/- 0.00004 |
+| run A (LR floor 0.85) | | 0 | +0.00000 | +0.00003 | +0.00008 | +0.00009 | +0.00009 | +0.00010 +/- 0.00003 |
+
+Val-loss gain from epoch 100 to 400 on these regions: 0.00102 (hold-out run), 0.00106
+(original), 0.00038 (run A).
+
+Samples (`holdout/sample.sbatch`, `kept_observed.py`, `summarize_samples.py`): 1,000 regions
+sampled with the held-out molecules as observed reads; a copy scored against as many kept
+molecules (median 27 reads each), same model samples. All-reads residual, kept minus held-out at
+training regions: -0.0009, -0.0010, -0.0008, -0.0006 (+/- 0.002) at epochs 100-400, as in the
+original run (-0.0008 at 100 and 400). Change from epoch 100 to 400 against held-out molecules:
+training regions -0.0025 +/- 0.0007, val regions -0.0108 +/- 0.0008 (absolute values are lower than
+elsewhere in this note because the observed side has only ~27 reads).
+
 ## Interpretation (inferred)
 
-Low-LR fine-tuning improves likelihood but makes held-out samples worse in two separable ways. It
-fits region-specific co-variation that holds on training regions but not on new ones (all-reads
-pattern up or flat on train, down on val), and it shifts run lengths on every region (Fiber-seq:
-accessible runs too short; SMF: occupied runs, already too short, get shorter). Why annealing does this is unresolved; it is the open research
-question the user flagged (a possible flaw in the masked diffusion objective). Run B shows val
-loss and sample covariation can disagree even without annealing differences.
+Low-LR fine-tuning improves likelihood but makes held-out samples worse in two separable ways: it
+lowers the co-variation pattern on new regions, and it shifts run lengths on every region
+(Fiber-seq: accessible runs too short; SMF: occupied runs, already too short, get shorter). The
+models fit region-specific structure (from the DNA, not by recalling molecules), but they do so
+under a constant LR as well, where val does not fall; so fitting training regions is not by
+itself the cause of the val decline, and a regularizer against it (e.g. DNA-path dropout) may
+narrow the train/val gap without stopping the decline. Why annealing degrades the generalizing
+pattern is unresolved; it is the open research question the user flagged (a possible flaw in the
+masked diffusion objective). Run B shows val loss and sample covariation can disagree even
+without annealing differences.
 
 # Related Notes
 
@@ -227,20 +296,18 @@ loss and sample covariation can disagree even without annealing differences.
   enabling much faster training? Untested.
 - Does an intermediate floor (20-30%) or annealing followed by checkpoint averaging give the best
   calibrated samples? The original's epoch 300-400 average looked well calibrated.
-- Combined run (LR floor 0.85 + linear cap 10, job 54480661) is training; scan it with
-  `SCAN_RUNS=lrfloor085_linear_w10`.
-- Does the LR floor fix SMF? SMF run with `min_lr_fraction=0.85` (job 54489080, ~13.5 h) is
-  training. (SMF checkpoint averaging, job 54489094, is done: see Key Points and
-  `$SCRATCH/smfnet_figwig/smf_avg/summary.txt`; the epoch 350-400 average gains only +0.0020.)
-- Is the memorization of molecules (reads) or of regions (DNA)? A Fiber-seq run holding out 20% of
-  molecules at every region (commit 227b7a6, `data.cfg.molecule_holdout_fraction=0.2`; job
-  54508372, otherwise the original 2 kb command) is queued. Scoring it at training regions on kept
-  vs held-out molecules (`molecule_set=kept|held_out`, same regions) separates the two: molecule
-  memorization shows as kept beating held-out at the same regions; region memorization as both
-  beating val regions. A chr20 check gave identical regions in every set, about 100 kept and 25
-  held-out molecules per median window (19.8% held out).
-- Does run A (Fiber-seq LR floor) keep the train-region pattern flat, i.e. does the floor work by
-  preventing the overfitting? Needs run A sampled on train regions (not yet run).
+- Combined run (LR floor 0.85 + linear cap 10, job 54480661) was cancelled at epoch 174: its val
+  loss to then was the two changes' effects added (0.17973 at epoch 173, vs A 0.18006, B 0.17957).
+  (SMF checkpoint averaging, job 54489094: `$SCRATCH/smfnet_figwig/smf_avg/summary.txt`; the epoch
+  350-400 average gains only +0.0020.)
+- Which parameters does annealing act through? The default floor (lr / 100 for every group) anneals
+  Muon (read-side body) to 0.1% of its peak and AdamW (DNA projections, FiLM adapters) to 1%. A
+  per-group floor (AdamW held at 85% while Muon anneals, and the reverse) would localize it;
+  needs a per-group floor option (not built).
+- Does DNA-path channel dropout help? Run `..._dnadrop1d01` (commit 69660f0,
+  `cnn_config.dna_feature_dropout=0.1`, `cnn_config.unet_cond_dropout=0.1`, original annealing; job
+  54673298) is training. Given the floor result above, it may narrow the train/val gap without
+  stopping the decline.
 - A size-aware covariation score: split-half amplitude ratio gamma, noise-debiased pattern
   correlation, and E[(r_m1 - r_o1)(r_m2 - r_o2)] as an unbiased squared error (proposed, not built).
 - Does the same hold for the additive-head model and for 16 kb models? Not yet checked.
@@ -288,6 +355,17 @@ sbatch smf_avg/smf_avg.sbatch                       # 54489094
 # molecule hold-out run (code 227b7a6, worktree ~/repos/SMFNet_unet_figwig_holdout; btrippe,hns)
 sbatch -J smfnet_2kb_holdout20 train_2kb_holdout.sbatch holdout20 "data.cfg.molecule_holdout_fraction=0.2"  # 54508372
 $PIXI python holdout/check_sets.py chr20 0.2      # sets cover the same regions; run with PYTHONPATH=<holdout worktree>/src
+# SMF LR-floor scan (owners; preemption-safe since 54673374, which reran tasks 2 and 5)
+sbatch smf_variant/scan.sbatch                      # 54632603 (+ 54673374 for tasks 2, 5)
+$PIXI python smf_variant/summarize.py; $PIXI python smf_variant/valloss.py
+# molecule hold-out scoring (owners; PYTHONPATH=<holdout worktree>/src)
+sbatch holdout/score_sets.sbatch                    # 54632534 (tasks 0, 1), 54678436 (task 2, run A)
+sbatch holdout/sample.sbatch                        # 54632823 (+ 54678209 for task 4, preempted)
+$PIXI python holdout/summarize_losses.py holdout/losses_holdout20.tsv holdout/losses_original.tsv
+$PIXI python holdout/contrast.py; $PIXI python holdout/summarize_samples.py
+$PIXI python smf_check/fiber_A_train.py             # train vs val under the floor, Fiber-seq
+# DNA-path dropout run (code 69660f0, worktree ~/repos/SMFNet_unet_figwig_dropout; btrippe,hns)
+sbatch -J smfnet_2kb_dnadrop1d01 train_2kb_dropout.sbatch dnadrop1d01 "model.cfg.cnn_config.dna_feature_dropout=0.1 model.cfg.cnn_config.unet_cond_dropout=0.1"  # 54673298
 # train vs val all-reads check (reads existing metrics.tsv)
 $PIXI python smf_check/all_reads.py; $PIXI python smf_check/fiber_train.py
 # variant epoch scan (owners; some tasks rerun on the interactive H100 with SLURM_ARRAY_TASK_ID=i bash scan.sbatch)
@@ -300,7 +378,9 @@ VAL_FASTA=/scratch/groups/btrippe/ndiamant/reference/hg38.fa $PIXI python ckpt_a
 $PIXI python note_figs/make_figs.py
 ```
 
-Deviations: the first SMF metrics job failed (pixi needs `CONDA_OVERRIDE_CUDA` on CPU nodes);
+Deviations: owners preemption left partial samples.h5 files that requeued tasks then skipped
+sampling for (SMF floor scan tasks 2 and 5, hold-out sampling task 4); the partial files were moved
+aside (`*.partial_preempted`) and the tasks rerun with scripts that redo incomplete files. The first SMF metrics job failed (pixi needs `CONDA_OVERRIDE_CUDA` on CPU nodes);
 two local scan tasks failed because the interactive GPU is exclusive-process (run one at a time);
 two coupling tasks were rerun locally.
 
