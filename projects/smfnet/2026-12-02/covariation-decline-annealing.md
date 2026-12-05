@@ -1,5 +1,5 @@
 ---
-title: "Why sampled covariation falls late in training while likelihood improves: LR annealing degrades the held-out co-variation pattern and miscalibrates run lengths, in Fiber-seq and SMF; an 85% LR floor prevents it in both; models memorize regions, not molecules, but they fit training regions with or without annealing; matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths"
+title: "Why sampled covariation falls late in training while likelihood improves: LR annealing degrades the held-out co-variation pattern and miscalibrates run lengths, in Fiber-seq and SMF; an 85% LR floor prevents it in both; models memorize regions, not molecules, but they fit training regions with or without annealing, and DNA-path dropout only trims the decline; matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths"
 date: 2026-12-02
 project: smfnet
 agent: Claude Code
@@ -55,6 +55,14 @@ sampled reads gets worse after about epoch 100 (Fiber-seq) or 200 (SMF).
   annealing (+0.00016 +/- 0.00004 from epoch 200 to 400, 15% of annealing's val-loss gain), and the
   held-out-molecule pattern falls less at training regions (-0.0025 +/- 0.0007) than at val regions
   (-0.0108). Under the LR floor the region loss advantage grows too (+0.00010 +/- 0.00003).
+- **DNA-path dropout barely helps** (added 2026-12-05): channel dropout 0.1 on the AlphaGenome
+  features and 0.1 on every U-Net block's DNA conditioning, with the original annealing, costs no
+  likelihood (val loss 0.17921 vs 0.17912) and trims the decline by about a quarter (val all-reads
+  epoch 100 to 400: -0.0079 +/- 0.0007 vs -0.0109; +0.0028 +/- 0.0009 vs the original at epoch
+  400), with less training-region fitting (train all-reads -0.0022 vs the original at epoch 400)
+  and a region loss effect of +0.00013 +/- 0.00004 (original +0.00016). Accessible runs shorten as
+  in the original (2.94 -> 2.76). Its epoch 400 is still -0.0081 below the original's epoch 100, as
+  expected if fitting training regions is not the main cause.
 - **SMF fits the same explanation** except for which runs move: the all-reads score shows real
   held-out pattern loss and no checkpoint approaches the replicate (no inflation), but annealing
   shortens the occupied runs, which were already too short (47.96 -> 47.21, observed 53.02;
@@ -265,6 +273,29 @@ original run (-0.0008 at 100 and 400). Change from epoch 100 to 400 against held
 training regions -0.0025 +/- 0.0007, val regions -0.0108 +/- 0.0008 (absolute values are lower than
 elsewhere in this note because the observed side has only ~27 reads).
 
+## DNA-path dropout (added 2026-12-05)
+
+Run `..._dnadrop1d01` (commit 69660f0; `cnn_config.dna_feature_dropout=0.1`: channel dropout,
+one mask per region and channel, on the normalized AlphaGenome features before each projection;
+`cnn_config.unet_cond_dropout=0.1`: the same, with its own mask per block, on the normalized DNA
+embedding entering every FiLM projection and the bottleneck cross-attention's DNA tokens), otherwise
+the original command and annealing. Scanned like the others (`variant_scan/scan_dropout.sbatch`,
+`summarize_dropout.py`, `summary_dropout.txt`); region loss effect by `holdout/score_sets.py`
+(`region_effect_all_runs.txt`).
+
+| e400 - e100, val | original | LR floor (A) | dropout 0.1 + 0.1 |
+|---|---|---|---|
+| all-reads residual | -0.0109 +/- 0.0010 | -0.0006 +/- 0.0007 | -0.0079 +/- 0.0007 |
+| matched residual | -0.0150 | +0.0036 | -0.0131 |
+| accessible run mean (observed 2.96) | 2.98 -> 2.76 | -> 3.14 | 2.94 -> 2.76 |
+| train all-reads (e400 - e100) | +0.0008 | +0.0086 | +0.0003 |
+| region loss effect (e400) | +0.00016 +/- 0.00004 | +0.00010 +/- 0.00003 | +0.00013 +/- 0.00004 |
+| val loss e400 | 0.17912 | 0.17989 | 0.17921 |
+
+Against the original's epoch 100 (all-reads): dropout epoch 200 +0.0005 +/- 0.0004, epoch 400
+-0.0081 +/- 0.0007; run A epoch 400 -0.0009 +/- 0.0007. Profile Pearson at epoch 400: +0.0022 +/-
+0.0007 over the original.
+
 ## Interpretation (inferred)
 
 Low-LR fine-tuning improves likelihood but makes held-out samples worse in two separable ways: it
@@ -304,10 +335,9 @@ without annealing differences.
   Muon (read-side body) to 0.1% of its peak and AdamW (DNA projections, FiLM adapters) to 1%. A
   per-group floor (AdamW held at 85% while Muon anneals, and the reverse) would localize it;
   needs a per-group floor option (not built).
-- Does DNA-path channel dropout help? Run `..._dnadrop1d01` (commit 69660f0,
-  `cnn_config.dna_feature_dropout=0.1`, `cnn_config.unet_cond_dropout=0.1`, original annealing; job
-  54673298) is training. Given the floor result above, it may narrow the train/val gap without
-  stopping the decline.
+- DNA-path channel dropout 0.1 + 0.1 (job 54673298) is done: free in likelihood, trims the decline
+  by about a quarter, does not prevent it (Details). Stronger dropout is untested but the floor
+  result argues against fitting training regions being the main cause.
 - A size-aware covariation score: split-half amplitude ratio gamma, noise-debiased pattern
   correlation, and E[(r_m1 - r_o1)(r_m2 - r_o2)] as an unbiased squared error (proposed, not built).
 - Does the same hold for the additive-head model and for 16 kb models? Not yet checked.
@@ -368,6 +398,9 @@ $PIXI python smf_check/fiber_A_train.py             # train vs val under the flo
 sbatch -J smfnet_2kb_dnadrop1d01 train_2kb_dropout.sbatch dnadrop1d01 "model.cfg.cnn_config.dna_feature_dropout=0.1 model.cfg.cnn_config.unet_cond_dropout=0.1"  # 54673298
 # train vs val all-reads check (reads existing metrics.tsv)
 $PIXI python smf_check/all_reads.py; $PIXI python smf_check/fiber_train.py
+sbatch variant_scan/scan_dropout.sbatch             # 54790245 (dropout run epoch scan)
+sbatch --array=3 holdout/score_sets.sbatch          # 54790246 (dropout run region effect)
+$PIXI python variant_scan/summarize_dropout.py
 # variant epoch scan (owners; some tasks rerun on the interactive H100 with SLURM_ARRAY_TASK_ID=i bash scan.sbatch)
 sbatch variant_scan/scan.sbatch                     # 54472766
 $PIXI python variant_scan/summarize.py
