@@ -1,5 +1,5 @@
 ---
-title: "Why sampled covariation falls late in training while likelihood improves: LR annealing degrades the held-out co-variation pattern and miscalibrates run lengths, in Fiber-seq and SMF; an 85% LR floor prevents it in both; models memorize regions, not molecules, but they fit training regions with or without annealing, and DNA-path dropout only trims the decline; matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths; a 25-epoch anneal branched off the constant-LR run reproduces the decline, on training and val regions alike, and only Muon's annealing causes it"
+title: "Why sampled covariation falls late in training while likelihood improves: LR annealing degrades the held-out co-variation pattern and miscalibrates run lengths, in Fiber-seq and SMF; an 85% LR floor prevents it in both; models memorize regions, not molecules, but they fit training regions with or without annealing, and DNA-path dropout only trims the decline; matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths; a 25-epoch anneal branched off the constant-LR run reproduces the decline, on training and val regions alike, and only Muon's annealing causes it, through the up-path convolutions; a 30% floor keeps 90% of the loss gain with half the decline"
 date: 2026-12-02
 project: smfnet
 agent: Claude Code
@@ -76,6 +76,17 @@ sampled reads gets worse after about epoch 100 (Fiber-seq) or 200 (SMF).
   stays near zero (+0.00003 +/- 0.00002): the decline does not need region memorization. The
   original's flat training regions are presumably the decline offset by 300 epochs of the region
   fitting that run A also shows (inferred).
+- **Within Muon, the up path carries the decline; the down path gives loss for free; a 30% floor
+  halves the decline** (added 2026-12-05, 25-epoch branches). Annealing only the U-Net's up-path
+  convolutions (1.04M weights) gives 0.00022 of the loss gain over not annealing and an all-reads
+  change of -0.0051 +/- 0.0003; only the down-path convolutions (1.20M), 0.00019 of loss gain and
+  no decline (-0.0004 +/- 0.0003, run-length Wasserstein unchanged); only the bottleneck attention
+  (0.71M), nothing (0.00001, +0.0002). The loss gains add up to all-Muon's (0.00041); the decline
+  is superadditive (-0.0055 vs -0.0078). Annealing both optimizers to a 10% floor gives the full
+  loss gain (val loss 0.17969 vs 0.17970) with -0.0074; to a 30% floor, 90% of it (0.17976) with
+  -0.0044 +/- 0.0004 and the run-length Wasserstein unchanged (+0.002 vs +0.025). Stopping at a
+  floor beats passing through it: the full anneal at the same val loss (epoch 20, 0.17977) was at
+  -0.0060.
 - **SMF fits the same explanation** except for which runs move: the all-reads score shows real
   held-out pattern loss and no checkpoint approaches the replicate (no inflation), but annealing
   shortens the occupied runs, which were already too short (47.96 -> 47.21, observed 53.02;
@@ -331,6 +342,27 @@ effect by `holdout/score_sets.py`. All differences paired over regions, against 
 | Muon-only anneal 25 | 0.17973 | -0.0078 +/- 0.0006 | 2.79 | -0.0067 +/- 0.0004 | +0.00002 +/- 0.00002 |
 | AdamW-only anneal 25 | 0.18019 | +0.0023 +/- 0.0005 | 3.04 | +0.0027 +/- 0.0003 | +0.00001 +/- 0.00002 |
 
+Second round (same protocol; floors via `min_lr_fraction`, Muon subsets via the new
+`muon_anneal_patterns`, commit d90e3ac: matching Muon weights anneal to 0.1% of muon_lr, the rest of
+Muon and all AdamW groups held at peak). Loss gain = held-out-molecule loss vs run A e125 (no anneal),
+paired by batch (SE 0.00001); all-reads and run lengths vs run A e100 as above.
+
+| 25-epoch branch | val loss | loss gain vs no anneal | val all-reads | accessible run mean | accessible-run W | train all-reads |
+|---|---|---|---|---|---|---|
+| all Muon (muononly25) | 0.17973 | 0.00041 | -0.0078 +/- 0.0006 | 2.79 | +0.021 | -0.0067 |
+| Muon attention only (0.71M) | 0.18017 | 0.00001 | +0.0002 +/- 0.0004 | 3.03 | +0.012 | +0.0013 |
+| Muon down-path convs only (1.20M) | 0.17996 | 0.00019 | -0.0004 +/- 0.0003 | 2.93 | -0.003 | +0.0010 |
+| Muon up-path convs only (1.04M) | 0.17992 | 0.00022 | -0.0051 +/- 0.0003 | 2.88 | -0.001 | -0.0046 |
+| both groups, 10% floor | 0.17969 | 0.00045 | -0.0074 +/- 0.0005 | 2.79 | +0.018 | -0.0062 |
+| both groups, 30% floor | 0.17976 | 0.00038 | -0.0044 +/- 0.0004 | 2.86 | +0.002 | -0.0029 |
+
+- The up path (decoder, closest to the per-position output) is where annealing shortens accessible
+  runs and loses pattern; the down path's annealing improves loss as much with neither. Region
+  effect is +0.00001 to +0.00003 in every branch.
+- Down-path-only reaches 0.17996 with no covariation cost; the 30% floor reaches 0.17976 at -0.0044.
+  Annealing the down path (and AdamW) fully while holding the up path at a floor is the obvious
+  combination (not yet run).
+
 - The decline tracks the LR, not epochs: in the 25-epoch branch the all-reads change is -0.0005,
   -0.0009, -0.0026, -0.0060, -0.0087 at epochs 5-25 and the accessible run mean falls fastest in
   the last half (2.92 -> 2.76); the 75-epoch branch is flat for its first 15 epochs and ends at the
@@ -388,7 +420,11 @@ without annealing differences.
   (SMF checkpoint averaging, job 54489094: `$SCRATCH/smfnet_figwig/smf_avg/summary.txt`; the epoch
   350-400 average gains only +0.0020.)
 - ~~Which parameters does annealing act through?~~ Answered 2026-12-05: Muon's (read-side body),
-  by the per-group branches (Details).
+  within it the up-path convolutions (Details).
+- Which part of the up path: resolution level (fine vs coarse), or conv_in / conv_out / pointwise?
+  And does a targeted schedule (down path + AdamW annealed fully, up path at a 30% floor or held)
+  beat the plain 30% floor? Does a 30% floor stay stable over a long run (75-epoch branch or full
+  run)?
 - DNA-path channel dropout 0.1 + 0.1 (job 54673298) is done: free in likelihood, trims the decline
   by about a quarter, does not prevent it (Details). Stronger dropout is untested but the floor
   result argues against fitting training regions being the main cause.
@@ -407,7 +443,7 @@ PIXI="pixi run --frozen --manifest-path $HOME/repos/SMFNet_unet_figwig/pyproject
 
 Pinned worktrees: `~/repos/SMFNet_unet_figwig_runs` (4ee2e19; epoch scans, residual, coupling,
 consistency), `_remask` (02b85c5), `_donor` (3868976), `_train2` (2429897; training runs, variant
-scan, averaging), `_pergroup` (d74d158; per-group branches). Model dirs: `/scratch/users/diamant/smf_models/GM12878_fiberseq_figwig_alphagenome_unet_attn_muon_ema_k9_dilated{,_lrfloor085,_linear_w10,_lrfloor085_linear_w10}`
+scan, averaging), `_pergroup` (d74d158; per-group and floor branches), `_muonsplit` (d90e3ac; Muon-split branches). Model dirs: `/scratch/users/diamant/smf_models/GM12878_fiberseq_figwig_alphagenome_unet_attn_muon_ema_k9_dilated{,_lrfloor085,_linear_w10,_lrfloor085_linear_w10}`
 and `ONT_mESC_alphagenome_unet_attn_muon_ema_k9_dilated`.
 
 ```bash
@@ -470,6 +506,11 @@ sbatch -J branch_adamwonly branch/train_branch_pergroup.sbatch adamwonly25 25 5 
 sbatch --export=ALL,SCAN=anneal25 branch/scan_branch.sbatch; sbatch --export=ALL,SCAN=anneal25 branch/score_branch.sbatch
 sbatch --export=ALL,SCAN=muononly25 branch/scan_pergroup.sbatch; sbatch --export=ALL,SCAN=muononly25 branch/score_pergroup.sbatch
 # (epoch-25 val tasks run on the local L40S instead: SCAN=... SLURM_ARRAY_TASK_ID=4 SLURM_JOB_ID=local bash branch/scan_*.sbatch)
+sbatch -J branch_floor10 branch/train_branch_pergroup.sbatch floor10_25 25 5 "model.cfg.min_lr_fraction=0.10"  # 54837137
+sbatch -J branch_floor30 branch/train_branch_pergroup.sbatch floor30_25 25 5 "model.cfg.min_lr_fraction=0.30"  # 54837147
+# Muon split (code d90e3ac, worktree _muonsplit); the list override is quoted because the script evals it
+sbatch -J branch_muonattn25 branch/train_branch_muonsplit.sbatch muonattn25 25 5 '"model.cfg.muon_anneal_patterns=[body.attention]" model.cfg.min_lr_fraction=1.0 model.cfg.muon_min_lr_fraction=0.001'  # 54838070
+#   likewise muondown25 [body.down] 54838073, muonup25 [body.up] 54838076; scans: branch/scan_muonsplit.sbatch, branch/score_muonsplit.sbatch
 $PIXI python branch/summarize_branch.py             # -> branch/summary.txt
 # figures
 $PIXI python note_figs/make_figs.py
