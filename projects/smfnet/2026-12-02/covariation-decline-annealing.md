@@ -1,5 +1,5 @@
 ---
-title: "Why sampled covariation falls late in training while likelihood improves: LR annealing degrades the held-out co-variation pattern and miscalibrates run lengths, in Fiber-seq and SMF; an 85% LR floor prevents it in both; models memorize regions, not molecules, but they fit training regions with or without annealing, and DNA-path dropout only trims the decline; matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths"
+title: "Why sampled covariation falls late in training while likelihood improves: LR annealing degrades the held-out co-variation pattern and miscalibrates run lengths, in Fiber-seq and SMF; an 85% LR floor prevents it in both; models memorize regions, not molecules, but they fit training regions with or without annealing, and DNA-path dropout only trims the decline; matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths; a 25-epoch anneal branched off the constant-LR run reproduces the decline, on training and val regions alike, and only Muon's annealing causes it"
 date: 2026-12-02
 project: smfnet
 agent: Claude Code
@@ -9,7 +9,7 @@ sources:
   - Analysis scripts and outputs under $SCRATCH/smfnet_figwig/ (coupling/, consistency/, residual/, residual_distance/, smf_scan/, remask/, donor/, variant_scan/, ckpt_avg/)
   - Checkpoints in /scratch/users/diamant/smf_models/ (see Commands)
   - User discussion, 2026-11-29 to 2026-12-02, including two pasted analyses from another agent (EMA-jitter hypothesis; finite-read noise explanation of corr-of-corr inflation)
-tags: [smfnet, fiberseq, smf, masked-diffusion, overfitting, memorization, molecule-holdout, covariation, corr-of-corr, lr-schedule, annealing, early-stopping, checkpoint-averaging, remasking, conditional-consistency, metrics, calibration]
+tags: [smfnet, fiberseq, smf, masked-diffusion, muon, wsd, overfitting, memorization, molecule-holdout, covariation, corr-of-corr, lr-schedule, annealing, early-stopping, checkpoint-averaging, remasking, conditional-consistency, metrics, calibration]
 ---
 
 # Summary
@@ -63,6 +63,19 @@ sampled reads gets worse after about epoch 100 (Fiber-seq) or 200 (SMF).
   and a region loss effect of +0.00013 +/- 0.00004 (original +0.00016). Accessible runs shorten as
   in the original (2.94 -> 2.76). Its epoch 400 is still -0.0081 below the original's epoch 100, as
   expected if fitting training regions is not the main cause.
+- **A 25-epoch anneal reproduces the decline, and it is Muon's annealing** (added 2026-12-05).
+  Branches off run A's epoch 100 (EMA weights, fresh optimizer, 1-epoch warmup, then the original
+  cosine to lr / 100) show the late signature in 25 epochs (about 50 min): val loss 0.18028 ->
+  0.17970 (half the original's epoch 100-400 gain), val all-reads -0.0087 +/- 0.0007 (original
+  -0.0109), accessible runs 2.98 -> 2.76 (original 2.76, observed 2.96); run A over the same 25
+  epochs changes none of these. Annealing only Muon (read-side body; AdamW held at peak) gives
+  nearly all of it (val loss 0.17973, all-reads -0.0078 +/- 0.0006, runs -> 2.79); annealing only
+  AdamW (DNA projections, FiLM adapters; Muon held) gives neither the loss gain (0.18019, as run A)
+  nor the decline (all-reads +0.0023 +/- 0.0005, runs lengthen as in run A). In the short anneal the
+  pattern falls on training regions too (all-reads -0.0074 +/- 0.0005) and the region loss effect
+  stays near zero (+0.00003 +/- 0.00002): the decline does not need region memorization. The
+  original's flat training regions are presumably the decline offset by 300 epochs of the region
+  fitting that run A also shows (inferred).
 - **SMF fits the same explanation** except for which runs move: the all-reads score shows real
   held-out pattern loss and no checkpoint approaches the replicate (no inflation), but annealing
   shortens the occupied runs, which were already too short (47.96 -> 47.21, observed 53.02;
@@ -296,7 +309,44 @@ Against the original's epoch 100 (all-reads): dropout epoch 200 +0.0005 +/- 0.00
 -0.0081 +/- 0.0007; run A epoch 400 -0.0009 +/- 0.0007. Profile Pearson at epoch 400: +0.0022 +/-
 0.0007 over the original.
 
+## Short-anneal branches and per-group annealing (added 2026-12-05)
+
+Branches start from run A's `periodic/epoch99.ckpt` via `init_weights` (its EMA weights; fresh
+optimizer and schedule). Peak LRs are run A's LR at epoch 100 (98% of peak: lr 9.8e-4, muon_lr
+9.8e-3), a 1-epoch warmup from lr / 100 (warmup_epochs=0 breaks the chained scheduler), then
+cosine to the floor over 25 or 75 epochs; otherwise the original command. Per-group floors use the
+new `muon_min_lr_fraction` (commit d74d158): Muon-only = AdamW groups at `min_lr_fraction=1.0`,
+Muon to 0.001 of muon_lr (its floor in the original); AdamW-only = AdamW to 0.01, Muon held at 1.0.
+Scanned like the others (1,000 val regions; train regions = chr2 + chr4 at the last epoch); region
+effect by `holdout/score_sets.py`. All differences paired over regions, against run A epoch 100.
+
+| vs run A e100 | val loss | val all-reads | val accessible run mean (obs. 2.96) | train all-reads | region loss effect |
+|---|---|---|---|---|---|
+| run A e100 | 0.18028 | 0 | 2.98 | 0 | 0 |
+| run A e125 (no anneal) | 0.18017 | -0.0001 +/- 0.0003 | 3.02 | +0.0013 +/- 0.0002 | |
+| run A e175 | 0.18006 | +0.0010 +/- 0.0004 | 3.07 | +0.0033 +/- 0.0003 | +0.00000 (e150) |
+| original e400 | 0.17912 | -0.0107 +/- 0.0010 | 2.76 | +0.0017 +/- 0.0008 | |
+| anneal 25 epochs (e125) | 0.17970 | -0.0087 +/- 0.0007 | 2.76 | -0.0074 +/- 0.0005 | +0.00003 +/- 0.00002 |
+| anneal 75 epochs (e175) | 0.17946 | -0.0094 +/- 0.0006 | 2.76 | -0.0057 +/- 0.0006 | +0.00007 +/- 0.00002 |
+| Muon-only anneal 25 | 0.17973 | -0.0078 +/- 0.0006 | 2.79 | -0.0067 +/- 0.0004 | +0.00002 +/- 0.00002 |
+| AdamW-only anneal 25 | 0.18019 | +0.0023 +/- 0.0005 | 3.04 | +0.0027 +/- 0.0003 | +0.00001 +/- 0.00002 |
+
+- The decline tracks the LR, not epochs: in the 25-epoch branch the all-reads change is -0.0005,
+  -0.0009, -0.0026, -0.0060, -0.0087 at epochs 5-25 and the accessible run mean falls fastest in
+  the last half (2.92 -> 2.76); the 75-epoch branch is flat for its first 15 epochs and ends at the
+  same run length. Loss and pattern move together: the 75-epoch branch gains more loss (0.17946)
+  for about the same pattern loss.
+- Muon-only matches the full anneal at every epoch (all-reads -0.0007, -0.0010, -0.0029, -0.0060,
+  -0.0078). AdamW-only follows run A: loss -0.00009 on held-out molecules (both region sets), and
+  the pattern and run length drift up, as run A's do at a high LR.
+- Profile Pearson rises slightly in every annealed branch (+0.0010 +/- 0.0005 for 25 epochs).
+
 ## Interpretation (inferred)
+
+Updated 2026-12-05: the branch results locate the decline in the read-side body's (Muon's)
+low-LR phase, which improves likelihood and fragments accessible runs on every region at once.
+Region fitting (train/val gap) is a separate, slower process that happens at any LR. The text
+below predates this.
 
 Low-LR fine-tuning improves likelihood but makes held-out samples worse in two separable ways: it
 lowers the co-variation pattern on new regions, and it shifts run lengths on every region
@@ -324,17 +374,21 @@ without annealing differences.
   low-LR phase fits (low-mask-rate conditionals?), train/val split of the effect, and whether a
   proper joint score (e.g. split-half amplitude and error, below) moves with val loss at all.
 - Does a short run with an LR floor (e.g. 100 epochs at constant LR) reach the epoch-100 quality,
-  enabling much faster training? Untested.
+  enabling much faster training? Untested. The converse is answered (2026-12-05): a 25-epoch
+  anneal branched off the constant-LR run reproduces the decline, so fixes can be screened as
+  25-epoch branches (about 50 min training + 20 min scan) instead of 400-epoch runs.
+- What does Muon's low-LR phase fit that shortens accessible runs? Candidates: Muon's orthogonalized
+  update equalizing singular directions (unlike AdamW, whose annealing changes nothing here), the
+  read-side attention or output layers specifically (split the Muon group further), and whether
+  AdamW in place of Muon on the body shows the same decline at a matched loss gain.
 - Does an intermediate floor (20-30%) or annealing followed by checkpoint averaging give the best
   calibrated samples? The original's epoch 300-400 average looked well calibrated.
 - Combined run (LR floor 0.85 + linear cap 10, job 54480661) was cancelled at epoch 174: its val
   loss to then was the two changes' effects added (0.17973 at epoch 173, vs A 0.18006, B 0.17957).
   (SMF checkpoint averaging, job 54489094: `$SCRATCH/smfnet_figwig/smf_avg/summary.txt`; the epoch
   350-400 average gains only +0.0020.)
-- Which parameters does annealing act through? The default floor (lr / 100 for every group) anneals
-  Muon (read-side body) to 0.1% of its peak and AdamW (DNA projections, FiLM adapters) to 1%. A
-  per-group floor (AdamW held at 85% while Muon anneals, and the reverse) would localize it;
-  needs a per-group floor option (not built).
+- ~~Which parameters does annealing act through?~~ Answered 2026-12-05: Muon's (read-side body),
+  by the per-group branches (Details).
 - DNA-path channel dropout 0.1 + 0.1 (job 54673298) is done: free in likelihood, trims the decline
   by about a quarter, does not prevent it (Details). Stronger dropout is untested but the floor
   result argues against fitting training regions being the main cause.
@@ -353,7 +407,7 @@ PIXI="pixi run --frozen --manifest-path $HOME/repos/SMFNet_unet_figwig/pyproject
 
 Pinned worktrees: `~/repos/SMFNet_unet_figwig_runs` (4ee2e19; epoch scans, residual, coupling,
 consistency), `_remask` (02b85c5), `_donor` (3868976), `_train2` (2429897; training runs, variant
-scan, averaging). Model dirs: `/scratch/users/diamant/smf_models/GM12878_fiberseq_figwig_alphagenome_unet_attn_muon_ema_k9_dilated{,_lrfloor085,_linear_w10,_lrfloor085_linear_w10}`
+scan, averaging), `_pergroup` (d74d158; per-group branches). Model dirs: `/scratch/users/diamant/smf_models/GM12878_fiberseq_figwig_alphagenome_unet_attn_muon_ema_k9_dilated{,_lrfloor085,_linear_w10,_lrfloor085_linear_w10}`
 and `ONT_mESC_alphagenome_unet_attn_muon_ema_k9_dilated`.
 
 ```bash
@@ -407,6 +461,16 @@ $PIXI python variant_scan/summarize.py
 # checkpoint averaging (interactive H100; VAL_FASTA overrides the original run's moved FASTA path)
 bash ckpt_avg/run_all.sh
 VAL_FASTA=/scratch/groups/btrippe/ndiamant/reference/hg38.fa $PIXI python ckpt_avg/average_and_score.py RUN_DIR OUT.ckpt E1 E2 ...
+# short-anneal branches off run A epoch 100 (btrippe,hns; code 2429897, or d74d158 for per-group)
+sbatch -J branch_anneal25 branch/train_branch.sbatch anneal25 25 5      # 54795624
+sbatch -J branch_anneal75 branch/train_branch.sbatch anneal75 75 15     # 54795625
+sbatch -J branch_muononly branch/train_branch_pergroup.sbatch muononly25 25 5 "model.cfg.min_lr_fraction=1.0 model.cfg.muon_min_lr_fraction=0.001"   # 54805071
+sbatch -J branch_adamwonly branch/train_branch_pergroup.sbatch adamwonly25 25 5 "model.cfg.min_lr_fraction=0.01 model.cfg.muon_min_lr_fraction=1.0"  # 54805073
+# branch scans and region effect (owners; --export=ALL,SCAN=trunk|anneal25|anneal75 or muononly25|adamwonly25)
+sbatch --export=ALL,SCAN=anneal25 branch/scan_branch.sbatch; sbatch --export=ALL,SCAN=anneal25 branch/score_branch.sbatch
+sbatch --export=ALL,SCAN=muononly25 branch/scan_pergroup.sbatch; sbatch --export=ALL,SCAN=muononly25 branch/score_pergroup.sbatch
+# (epoch-25 val tasks run on the local L40S instead: SCAN=... SLURM_ARRAY_TASK_ID=4 SLURM_JOB_ID=local bash branch/scan_*.sbatch)
+$PIXI python branch/summarize_branch.py             # -> branch/summary.txt
 # figures
 $PIXI python note_figs/make_figs.py
 ```
