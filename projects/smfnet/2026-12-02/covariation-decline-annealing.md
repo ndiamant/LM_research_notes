@@ -363,6 +363,28 @@ paired by batch (SE 0.00001); all-reads and run lengths vs run A e100 as above.
   Annealing the down path (and AdamW) fully while holding the up path at a floor is the obvious
   combination (not yet run).
 
+Up-path split (added 2026-12-06; same protocol, run on the interactive H100 by
+`branch/run_upsplit_local.sh`; loss gain vs run A e125, all-reads and run lengths vs run A e100):
+
+| Muon weights annealed (rest held) | loss gain | val all-reads | accessible run mean | accessible-run W |
+|---|---|---|---|---|
+| whole up path (1.04M) | 0.00022 | -0.0051 +/- 0.0003 | 2.88 | -0.001 |
+| up pointwise 1x1 skip convs (51k) | 0.00000 | +0.0011 +/- 0.0003 | 3.05 | +0.016 |
+| up conv_in (535k) | 0.00009 | -0.0015 +/- 0.0003 | 2.92 | -0.003 |
+| up conv_out (458k) | 0.00010 | -0.0027 +/- 0.0003 | 3.00 | +0.007 |
+| up levels 3-5, finest (271k) | 0.00016 | -0.0024 +/- 0.0003 | 2.93 | -0.002 |
+| up levels 0-2, coarsest (773k) | ~0.00007 (val loss 0.18010) | -0.0017 +/- 0.0003 | 2.98 | +0.002 |
+| down path, for comparison (1.20M) | 0.00019 | -0.0004 +/- 0.0003 | 2.93 | -0.003 |
+
+The pointwise skip convs (whose raw norm shrinks, below) do nothing. No subset of the up path carries
+the decline: conv_in and conv_out split both the loss gain and the decline, the fine levels give most
+of the loss gain at a lower cost per unit of loss than the coarse levels (about 15 vs 24 units of
+all-reads per unit of loss gain), and in every split the parts' declines sum to less than the whole
+(conv types -0.0042, levels -0.0041, vs -0.0051). Shortened accessible runs appear only when most of
+the up path anneals together. The down path stays the outlier at about 2 units per unit of loss
+gain. Conclusion: the useful division is down path vs up path; finer targeting inside the up path
+has diminishing returns.
+
 Weight statistics (added 2026-12-05; `branch/weights/weight_stats.py`, `raw_norms.py`, EMA
 state_dicts). The k=9 convs are weight-standardized (per-output-channel standardized Muon weight
 times an AdamW `conv.scale`), so their raw norm does not change the function; the 1x1 pointwise
@@ -439,8 +461,8 @@ without annealing differences.
   350-400 average gains only +0.0020.)
 - ~~Which parameters does annealing act through?~~ Answered 2026-12-05: Muon's (read-side body),
   within it the up-path convolutions (Details).
-- Which part of the up path: resolution level (fine vs coarse), or conv_in / conv_out / pointwise?
-  And does a targeted schedule (down path + AdamW annealed fully, up path at a 30% floor or held)
+- ~~Which part of the up path?~~ None alone (2026-12-06, Details): the decline is spread over the
+  up path's standardized convs and superadditive. Does a targeted schedule (down path + AdamW annealed fully, up path at a 30% floor or held)
   beat the plain 30% floor? Does a 30% floor stay stable over a long run (75-epoch branch or full
   run)?
 - DNA-path channel dropout 0.1 + 0.1 (job 54673298) is done: free in likelihood, trims the decline
