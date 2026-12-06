@@ -363,6 +363,24 @@ paired by batch (SE 0.00001); all-reads and run lengths vs run A e100 as above.
   Annealing the down path (and AdamW) fully while holding the up path at a floor is the obvious
   combination (not yet run).
 
+Weight statistics (added 2026-12-05; `branch/weights/weight_stats.py`, `raw_norms.py`, EMA
+state_dicts). The k=9 convs are weight-standardized (per-output-channel standardized Muon weight
+times an AdamW `conv.scale`), so their raw norm does not change the function; the 1x1 pointwise
+skip convs in the up path and the attention weights are plain.
+- No large magnitudes or outliers: effective conv weights, `conv.scale` (max/median 2.2-3.1) and
+  spectral norms barely move in any branch.
+- Every annealed Muon group shrinks in raw norm, about 20% in 25 epochs (up path 17 -> 13.5 in
+  muonup25, down path 18 -> 14.2 in muondown25, attention 21 -> 18.6 in muonattn25; held groups
+  unchanged) and about 60% over the original's 300-epoch anneal (down 17.4 -> 6.8). Consistent with
+  Muon's decoupled weight decay: with noisy updates the equilibrium norm scales like sqrt(lr)
+  (inferred). Since the harmless down path and attention shrink as much, shrinkage alone does not
+  explain the decline. For the plain layers it changes the function: the up path's pointwise skip
+  convs shrink 21% in muonup25 (12.6 -> 9.9; original e400 5.8) and are a candidate.
+- The finest-level output conv (up.5.conv_out) concentrates on one direction when AdamW is annealed
+  too (top singular value 0.49 -> 0.59 in anneal25, 0.94 in the original's e400; stable rank 8.7 ->
+  6.4, 3.1) and gains high-frequency kernel energy (0.21 -> 0.25, 0.35), but not in muonup25 or
+  muononly25 (stable rank 8.5, 8.9), which carry most of the decline; so it is not the main cause.
+
 - The decline tracks the LR, not epochs: in the 25-epoch branch the all-reads change is -0.0005,
   -0.0009, -0.0026, -0.0060, -0.0087 at epochs 5-25 and the accessible run mean falls fastest in
   the last half (2.92 -> 2.76); the 75-epoch branch is flat for its first 15 epochs and ends at the
