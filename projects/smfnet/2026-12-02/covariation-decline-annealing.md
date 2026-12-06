@@ -385,6 +385,24 @@ the up path anneals together. The down path stays the outlier at about 2 units p
 gain. Conclusion: the useful division is down path vs up path; finer targeting inside the up path
 has diminishing returns.
 
+Span masking (added 2026-12-06). Hypothesis: annealing lets the up path sharpen local conditionals
+on visible neighbours, which span masks would deny. Commit 11e2b09 adds training-only span masking
+(`smf_span_mask_prob=0.3`: 30% of reads get 1-2 extra masked spans, log-uniform 20-500 bp; span-only
+sites weighted 1; validation and sampling unchanged). Two 25-epoch branches off run A e100 with spans:
+full anneal (`span_anneal25`) and LR held (`span_hold25`). Paired over regions (val):
+
+| comparison | all-reads | accessible run mean | accessible-run W |
+|---|---|---|---|
+| annealing, with spans (span_anneal25 - span_hold25) | -0.0088 +/- 0.0004 | -0.31 | +0.015 |
+| annealing, uniform masking (anneal25 - run A e125) | -0.0087 +/- 0.0006 | -0.30 | +0.016 |
+| switching to spans at held LR (span_hold25 - run A e125) | +0.0003 +/- 0.0003 | +0.02 | +0.003 |
+
+Span masking leaves annealing's harm unchanged (training regions likewise: -0.0084 vs -0.0086), at
+a small val-loss cost (0.17975 vs 0.17970 annealed, 0.18025 vs 0.18017 held). The epoch-by-epoch
+trajectory matches anneal25's. So the decline is not explained by local-context sharpening that
+contiguous gaps would discourage, at least at this dose (span-masked sites about 3% of all sites; the
+model was pretrained 100 epochs without spans).
+
 Weight statistics (added 2026-12-05; `branch/weights/weight_stats.py`, `raw_norms.py`, EMA
 state_dicts). The k=9 convs are weight-standardized (per-output-channel standardized Muon weight
 times an AdamW `conv.scale`), so their raw norm does not change the function; the 1x1 pointwise
@@ -461,6 +479,7 @@ without annealing differences.
   350-400 average gains only +0.0020.)
 - ~~Which parameters does annealing act through?~~ Answered 2026-12-05: Muon's (read-side body),
   within it the up-path convolutions (Details).
+- ~~Does span masking remove annealing's harm?~~ No (2026-12-06, Details).
 - ~~Which part of the up path?~~ None alone (2026-12-06, Details): the decline is spread over the
   up path's standardized convs and superadditive. Does a targeted schedule (down path + AdamW annealed fully, up path at a 30% floor or held)
   beat the plain 30% floor? Does a 30% floor stay stable over a long run (75-epoch branch or full
