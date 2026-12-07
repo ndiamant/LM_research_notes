@@ -1,5 +1,5 @@
 ---
-title: "Why sampled covariation falls late in training while likelihood improves: LR annealing degrades the held-out co-variation pattern and miscalibrates run lengths, in Fiber-seq and SMF; an 85% LR floor prevents it in both; models memorize regions, not molecules, but they fit training regions with or without annealing, and DNA-path dropout only trims the decline; matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths; a 25-epoch anneal branched off the constant-LR run reproduces the decline, on training and val regions alike, and only Muon's annealing causes it, through the up-path convolutions; a 30% floor keeps 90% of the loss gain with half the decline"
+title: "Why sampled covariation falls late in training while likelihood improves: LR annealing degrades the held-out co-variation pattern and miscalibrates run lengths, in Fiber-seq and SMF; an 85% LR floor prevents it in both; models memorize regions, not molecules, but they fit training regions with or without annealing, and DNA-path dropout only trims the decline; matched corr-of-corr rewards over-clustered reads, so use the all-reads score plus run lengths; a 25-epoch anneal branched off the constant-LR run reproduces the decline, on training and val regions alike, and only Muon's annealing causes it, through the up-path convolutions; a 30% floor keeps 90% of the loss gain with half the decline; a 100-epoch run to an 85% floor (3.6 h on one H100) matches the best checkpoints on both datasets and beats the published Hub models on every held-out metric"
 date: 2026-12-02
 project: smfnet
 agent: Claude Code
@@ -95,8 +95,21 @@ sampled reads gets worse after about epoch 100 (Fiber-seq) or 200 (SMF).
   0.0005 vs epoch 400; epoch 100 is +0.0129) and lengthens the occupied runs (+0.70; occupied
   Wasserstein -0.57), at a small val-loss cost (0.29271 vs 0.29229), as for Fiber-seq. The 85% LR
   floor also keeps the SMF occupied runs from shortening (Wasserstein -0.08 vs +0.68 annealed).
-- **Practical conclusion:** do not anneal deeply. With the current schedule, stop near epochs
-  75-100 (Fiber-seq) or about 200 (SMF), which costs nothing on profile metrics. A constant LR
+- **Shared recipe: 100 epochs to an 85% floor** (added 2026-12-06). A 10-epoch warmup, then
+  cosine to 85% of each group's peak for 100 epochs, takes 3.6 h on one H100 (400 epochs: about
+  13.5 h). It ties each original run's best checkpoint on val (Fiber-seq vs epoch 100: all-reads
+  -0.0003 +/- 0.0004, accessible-run Wasserstein -0.009 +/- 0.004; SMF vs epoch 200: +0.0013 +/-
+  0.0008, occupied-run Wasserstein -0.09 +/- 0.04) at slightly higher val loss (0.18021, 0.29528).
+  A 200-epoch run to a 30% floor gains val loss (0.17959, 0.29358) but loses some pattern
+  (-0.0036, -0.0030), and SMF occupied runs shorten (+0.22). Against the published Hub models (old
+  CNN architecture, same splits) on val regions, the 100-epoch runs are better on every metric:
+  Fiber-seq profile Pearson +0.017, all-reads +0.024, accessible/occupied Wasserstein -0.10/-0.32;
+  SMF +0.037, +0.046, -0.27/-0.79. The published models score higher on training regions; their
+  train/val profile gap (Fiber-seq 0.954/0.925, SMF 0.901/0.822) is absent in ours (0.939/0.934,
+  0.865/0.862).
+- **Practical conclusion:** do not anneal deeply. Train 100 epochs to an 85% floor (above), or
+  with the original schedule stop near epochs 75-100 (Fiber-seq) or about 200 (SMF), which costs
+  nothing on profile metrics. A constant LR
   avoids the decline but does not beat that stopping point. Judge covariation with the all-reads
   score for pattern and run-length Wasserstein for size, not the matched score alone.
 
@@ -431,6 +444,78 @@ skip convs in the up path and the attention weights are plain.
   the pattern and run length drift up, as run A's do at a high LR.
 - Profile Pearson rises slightly in every annealed branch (+0.0010 +/- 0.0005 for 25 epochs).
 
+## Shared training recipe and the published models (added 2026-12-06)
+
+Two candidate recipes, each one run per dataset with the original command otherwise (code
+2429897, no dropout, checkpoints every 10 epochs): 200 epochs cosine to a 30% floor
+(`min_lr_fraction=0.3`, default 10-epoch warmup), and 100 epochs cosine to an 85% floor
+(`min_lr_fraction=0.85 trainer.max_epochs=100 model.cfg.warmup_epochs=10`). The 100-epoch runs
+took 3 h 35 min (SMF) and 3 h 39 min (Fiber-seq) on one H100, about 124-130 s per epoch
+including validation. Scans as before (1,000 regions, 32 steps), paired against each original's
+best checkpoint (Fiber-seq epoch 100, SMF epoch 200). Observed val run means: Fiber-seq accessible
+2.96, SMF occupied 53.02.
+
+| Val regions | val loss | all-reads | profile r | mean run | W1 accessible | W1 occupied |
+| --- | --- | --- | --- | --- | --- | --- |
+| Fiber-seq original e100 (reference) | 0.18027 | 0.4371 | 0.9332 | 2.98 | 0.315 | 2.43 |
+| Fiber-seq 100 ep, 85% floor, e100 | 0.18021 | -0.0003 +/- 0.0004 | +0.0006 +/- 0.0004 | 2.97 | -0.009 +/- 0.004 | -0.14 +/- 0.02 |
+| Fiber-seq 200 ep, 30% floor, e200 | 0.17959 | -0.0036 +/- 0.0006 | +0.0006 +/- 0.0005 | 2.89 | -0.005 +/- 0.006 | -0.11 +/- 0.03 |
+| Fiber-seq original e400 | 0.17912 | -0.0109 +/- 0.0010 | -0.0012 +/- 0.0007 | 2.76 | +0.042 +/- 0.009 | -0.01 +/- 0.04 |
+| SMF original e200 (reference) | 0.29418 | 0.5500 | 0.8656 | 48.01 | 3.25 | 6.35 |
+| SMF 100 ep, 85% floor, e100 | 0.29528 | +0.0013 +/- 0.0008 | -0.0010 +/- 0.0011 | 47.98 | +0.07 +/- 0.04 | -0.09 +/- 0.04 |
+| SMF 200 ep, 30% floor, e200 | 0.29358 | -0.0030 +/- 0.0008 | -0.0005 +/- 0.0011 | 47.66 | -0.01 +/- 0.04 | +0.22 +/- 0.04 |
+| SMF original e400 | 0.29228 | -0.0117 +/- 0.0011 | -0.0017 +/- 0.0011 | 47.21 | +0.09 +/- 0.04 | +0.75 +/- 0.05 |
+
+Reference rows are medians; other rows are paired differences from the reference (+/- SE), except
+val loss and mean run (accessible runs for Fiber-seq, occupied for SMF), which are absolute.
+
+- The 100-epoch, 85%-floor runs tie the originals' best checkpoints on pattern and run length and
+  improve the run length Wasserstein the originals were worst on; their val loss equals Fiber-seq
+  epoch 100's and is 0.0011 above SMF epoch 200's. Within the run, all-reads rises to the end
+  (Fiber-seq -0.0033, -0.0019, -0.0012, -0.0003 at epochs 50, 80, 90, 100).
+- The 200-epoch, 30%-floor runs buy val loss with pattern, as the 25-epoch 30% branch predicted:
+  the decline appears in the last quarter, as the LR nears the floor (SMF all-reads -0.0020 at
+  epoch 150, -0.0035 at 180), and SMF occupied runs shorten (47.66). It avoids about 70% of the
+  full anneal's pattern loss.
+- Training regions (chr2, chr4 used as the val split), vs the same reference checkpoints: the
+  100-epoch runs fit training regions less (Fiber-seq all-reads -0.0010 +/- 0.0003, profile r
+  +0.0005; SMF -0.0053 +/- 0.0008, profile r -0.0099, like the SMF original's epoch 100) than the
+  200-epoch runs (Fiber-seq +0.0013, +0.0054; SMF -0.0008, +0.0012), while being as good or better
+  on val.
+- Recommendation: 100 epochs, 10-epoch warmup, cosine to 85% of peak, when samples matter more
+  than likelihood. It is a near-constant LR: the long anneal was buying likelihood, not samples.
+
+Against the published Hub models (`kundajelab/smfnet-fiberseq-gm12878`, `kundajelab/smfnet-ont-mesc`;
+old CNN architecture; the model cards give the same val and test chromosomes as our runs), sampled
+on the same regions with the same settings and scored by the same pipelines (published Fiber-seq
+model identical to `GM12878_fiberseq_epoch369_ont_polarity_plainkeys.ckpt`). Val regions, ours
+minus published, paired over 1,000 regions (+/- SE); W1 lower is better:
+
+| Val regions | profile r | all-reads | W1 accessible | W1 occupied |
+| --- | --- | --- | --- | --- |
+| Fiber-seq published (median) | 0.9245 | 0.4086 | 0.357 | 2.64 |
+| 100 ep, 85% floor | +0.0168 +/- 0.0016 | +0.0240 +/- 0.0015 | -0.098 +/- 0.012 | -0.32 +/- 0.05 |
+| 200 ep, 30% floor | +0.0168 +/- 0.0016 | +0.0208 +/- 0.0015 | -0.095 +/- 0.011 | -0.30 +/- 0.05 |
+| original e100 | +0.0162 | +0.0243 | -0.090 | -0.18 |
+| original e400 | +0.0150 | +0.0135 | -0.048 | -0.17 |
+| SMF published (median) | 0.8220 | 0.5125 | 3.36 | 7.19 |
+| 100 ep, 85% floor | +0.0366 +/- 0.0030 | +0.0457 +/- 0.0025 | -0.27 +/- 0.08 | -0.79 +/- 0.06 |
+| 200 ep, 30% floor | +0.0371 | +0.0415 | -0.36 | -0.49 |
+| original e200 | +0.0376 | +0.0445 | -0.35 | -0.71 |
+| original e400 | +0.0359 | +0.0328 | -0.26 | +0.04 |
+
+- Every new-architecture checkpoint beats the published models on held-out profile (+0.015 to
+  +0.038) and pattern; the published models' advantage is architecture plus their training, so
+  these deltas are not a recipe effect alone. The recipe matters for the pattern and run lengths:
+  the original's fully annealed epoch 400 gives up about 40% (Fiber-seq) and 25% (SMF) of the
+  pattern gain, and for SMF all of the occupied-run gain.
+- On training regions the published models score higher (profile r ours - published: Fiber-seq
+  -0.020, SMF -0.047). Median profile r train/val: published Fiber-seq 0.954/0.925, SMF
+  0.901/0.822; ours (100 ep) 0.939/0.934 and 0.865/0.862. The published models fit their training
+  regions far more and generalize less; the val comparison is the fair one.
+- The matched corr-of-corr (not used for decisions) points the same way:
+  `$SCRATCH/smfnet_figwig/published/compare_published.txt`.
+
 ## Interpretation (inferred)
 
 Updated 2026-12-05: the branch results locate the decline in the read-side body's (Muon's)
@@ -463,8 +548,9 @@ without annealing differences.
 - Why does annealing degrade the joint while improving likelihood? Candidate directions: what the
   low-LR phase fits (low-mask-rate conditionals?), train/val split of the effect, and whether a
   proper joint score (e.g. split-half amplitude and error, below) moves with val loss at all.
-- Does a short run with an LR floor (e.g. 100 epochs at constant LR) reach the epoch-100 quality,
-  enabling much faster training? Untested. The converse is answered (2026-12-05): a 25-epoch
+- ~~Does a short run with an LR floor (e.g. 100 epochs at constant LR) reach the epoch-100 quality,
+  enabling much faster training?~~ Yes (2026-12-06): 100 epochs to an 85% floor ties the best
+  checkpoints on both datasets in 3.6 h (Details). The converse is answered (2026-12-05): a 25-epoch
   anneal branched off the constant-LR run reproduces the decline, so fixes can be screened as
   25-epoch branches (about 50 min training + 20 min scan) instead of 400-epoch runs.
 - What does Muon's low-LR phase fit that shortens accessible runs? Candidates: Muon's orthogonalized
@@ -571,6 +657,17 @@ sbatch -J branch_floor30 branch/train_branch_pergroup.sbatch floor30_25 25 5 "mo
 sbatch -J branch_muonattn25 branch/train_branch_muonsplit.sbatch muonattn25 25 5 '"model.cfg.muon_anneal_patterns=[body.attention]" model.cfg.min_lr_fraction=1.0 model.cfg.muon_min_lr_fraction=0.001'  # 54838070
 #   likewise muondown25 [body.down] 54838073, muonup25 [body.up] 54838076; scans: branch/scan_muonsplit.sbatch, branch/score_muonsplit.sbatch
 $PIXI python branch/summarize_branch.py             # -> branch/summary.txt
+# shared recipes (code 2429897, worktree _train2; usage SUFFIX "OVERRIDES"; resume from last.ckpt)
+sbatch recipe/train_smf_recipe.sbatch recipe_floor30_200ep "model.cfg.min_lr_fraction=0.3 trainer.max_epochs=200"   # 54871417
+bash recipe/run_fiber_local.sh             # same for Fiber-seq on the interactive H100 (job 54871416 cancelled while pending)
+sbatch recipe/train_smf_recipe100.sbatch recipe_floor85_100ep "model.cfg.min_lr_fraction=0.85 trainer.max_epochs=100 model.cfg.warmup_epochs=10"   # 54900600
+bash recipe/run_fiber100_local.sh          # same for Fiber-seq locally, then submits its scan
+# recipe scans (owners): SMF 54893084, 54900602; Fiber-seq 54915920, 54932190
+sbatch recipe/scan_smf.sbatch; sbatch recipe/scan_smf100.sbatch; sbatch recipe/scan_fiber.sbatch; sbatch recipe/scan_fiber100.sbatch
+$PIXI python recipe/summarize_smf.py > recipe/summary_smf.txt; $PIXI python recipe/summarize_fiber.py > recipe/summary_fiber.txt
+# published Hub models on the same regions (interactive H100), then paired deltas
+bash published/run_published.sh > published/run_published.out 2>&1
+$PIXI python published/compare_published.py > published/compare_published.txt
 # figures
 $PIXI python note_figs/make_figs.py
 ```
@@ -587,7 +684,7 @@ two coupling tasks were rerun locally.
   preparation, all-reads comparison) on branch nd_unet_figwig of kundajelab/SMFNet-dev.
 - `FIGWIG_TODO.md` on nd_unet_figwig, entries from 2026-11-29 to 2026-12-02 (commits f877272,
   ca86465, 604a726, 8b8b19e, 88f22d9, 0be295e, 61754a3, 08fa23e, d6b0ff5, dea2320, 6e68ab9).
-- Summaries: `$SCRATCH/smfnet_figwig/{consistency/summary.txt, smf_scan/summary.txt, remask/summary.txt, donor/summary.txt, variant_scan/summary.txt, residual_distance/summary_variants.txt, ckpt_avg/summary.txt}`.
+- Summaries: `$SCRATCH/smfnet_figwig/{consistency/summary.txt, smf_scan/summary.txt, remask/summary.txt, donor/summary.txt, variant_scan/summary.txt, residual_distance/summary_variants.txt, ckpt_avg/summary.txt, recipe/summary_{smf,fiber}.txt, published/compare_published.txt}`.
 - ReMDM remasking: Wang et al., "Remasking Discrete Diffusion Models with Inference-Time Scaling" (2025), https://arxiv.org/abs/2503.00307.
 - Masked diffusion ELBO weighting: Shi et al., "Simplified and Generalized Masked Diffusion for Discrete Data" (2024), https://arxiv.org/abs/2406.04329.
 - Figure script: [make_figs.py](covariation-decline-annealing/make_figs.py).
