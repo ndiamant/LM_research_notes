@@ -536,6 +536,7 @@ without annealing differences.
 
 # Related Notes
 
+- [Annealing and isolated accessible calls](../2026-12-07/annealing-isolated-calls-exposure.md): Follow-up (2026-12-07): annealed conditionals are better calibrated on real reads; the sample errors appear only as the model conditions on its own calls.
 - [Train-set positional baselines and noise-matched corr-of-corr](../2026-09-29/positional-covariation-baselines-and-noise-matched-corr-of-corr.md): Source of the residual metric and the earlier finding that matched corr-of-corr is noise-limited and all-reads is the cleaner pattern score; this note's metric artifact is the same mechanism.
 - [GCH overfitting, regularization, EMA and sampling-length experiments](../2026-10-07/regularization-ema-sampling-experiments.md): Earlier overfitting and EMA results on SMF; background for the train/val comparison.
 - [Do SMFNet models memorize training regions' DNA?](../2026-11-08/memorization.md): Prior train-vs-val loss analysis by mask rate.
