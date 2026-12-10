@@ -1,0 +1,11 @@
+Spearman with observed partial r (pairs 3677); A = pairs_masked_e25.tsv, B = pairs_flow_e25.tsv; A~B = Spearman between the models' sampled r
+  all                    n  3677  ceiling 0.282 (512 reads 0.184)  A 0.103  B 0.128  B-A +0.025 [-0.015, +0.064]  A~B 0.206
+  >= 75 molecules        n  1964  ceiling 0.309 (512 reads 0.203)  A 0.135  B 0.114  B-A -0.021 [-0.074, +0.033]  A~B 0.225
+  >= 100 molecules       n   695  ceiling 0.437 (512 reads 0.332)  A 0.146  B 0.047  B-A -0.099 [-0.190, -0.007]  A~B 0.146
+  2-5 kb                 n  1611  ceiling 0.360 (512 reads 0.258)  A 0.105  B 0.075  B-A -0.031 [-0.093, +0.028]  A~B 0.183
+  5-10 kb                n  1825  ceiling 0.250 (512 reads 0.155)  A 0.113  B 0.149  B-A +0.036 [-0.021, +0.096]  A~B 0.230
+  10-15 kb               n   241  ceiling 0.000 (512 reads 0.000)  A -0.009  B 0.267  B-A +0.276 [+0.114, +0.429]  A~B 0.127
+  CTCF-other             n   572  ceiling 0.371 (512 reads 0.283)  A 0.154  B 0.183  B-A +0.029 [-0.056, +0.116]  A~B 0.351
+  other-other            n  3078  ceiling 0.250 (512 reads 0.150)  A 0.088  B 0.114  B-A +0.026 [-0.020, +0.069]  A~B 0.169
+  CTCF-CTCF              n    27  ceiling 0.544 (512 reads 0.498)  A 0.297  B 0.081  B-A -0.216 [-0.658, +0.294]  A~B 0.402
+sampled r SD: A 0.0548, B 0.0589; expected noise SD at 512 reads 0.0443; observed partial r SD 0.1345
