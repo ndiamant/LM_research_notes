@@ -1,0 +1,11 @@
+/scratch/users/diamant/smfnet_figwig/recipe/pair_noise_check.py:29: Pandas4Warning: Starting with pandas version 4.0 all arguments of mean will be keyword-only.
+  m = r.mean(1)
+3494 pairs; assumed noise variance 1/(512-3) = 0.00196 (SD 0.0443)
+  eta0     eta0.25  Pearson 0.368  signal var 0.00129 (SD 0.0359)  noise var 0.00222 (SD 0.0471)
+  eta0     eta0.5   Pearson 0.367  signal var 0.00128 (SD 0.0358)  noise var 0.00221 (SD 0.0470)
+  eta0     eta1.0   Pearson 0.359  signal var 0.00121 (SD 0.0348)  noise var 0.00216 (SD 0.0464)
+  eta0.25  eta0.5   Pearson 0.681  signal var 0.00241 (SD 0.0491)  noise var 0.00113 (SD 0.0337)
+  eta0.25  eta1.0   Pearson 0.396  signal var 0.00136 (SD 0.0368)  noise var 0.00207 (SD 0.0455)
+  eta0.5   eta1.0   Pearson 0.514  signal var 0.00175 (SD 0.0418)  noise var 0.00165 (SD 0.0407)
+observed partial r: SD 0.1366, split-half Pearson reliability 0.101, reliable SD 0.0434
+mean of 4 runs vs observed: Pearson 0.214, Spearman 0.153; single run (eta0) Spearman 0.142
