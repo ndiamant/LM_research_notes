@@ -1,0 +1,56 @@
+
+######## val: flow e25 (A) vs hidden w1 (B)
+Spearman with observed partial r (pairs 3494); A = pairs_flow_e25.tsv, B = hidden_w1_e25.tsv; A~B = Spearman between the models' sampled r
+  all                    n  3494  ceiling 0.326 (512 reads 0.231)  A 0.142  B 0.140  B-A -0.001 [-0.040, +0.040]  A~B 0.252
+  >= 75 molecules        n  1822  ceiling 0.365 (512 reads 0.261)  A 0.152  B 0.131  B-A -0.020 [-0.072, +0.035]  A~B 0.261
+  >= 100 molecules       n   586  ceiling 0.349 (512 reads 0.234)  A 0.178  B 0.135  B-A -0.043 [-0.141, +0.053]  A~B 0.258
+  2-5 kb                 n  1557  ceiling 0.343 (512 reads 0.239)  A 0.110  B 0.129  B-A +0.020 [-0.037, +0.079]  A~B 0.221
+  5-10 kb                n  1661  ceiling 0.274 (512 reads 0.181)  A 0.176  B 0.153  B-A -0.023 [-0.081, +0.034]  A~B 0.280
+  10-15 kb               n   276  ceiling 0.476 (512 reads 0.410)  A 0.089  B 0.106  B-A +0.017 [-0.128, +0.167]  A~B 0.241
+  other-other            n  2955  ceiling 0.305 (512 reads 0.209)  A 0.124  B 0.111  B-A -0.013 [-0.058, +0.030]  A~B 0.214
+  CTCF-other             n   517  ceiling 0.418 (512 reads 0.330)  A 0.201  B 0.264  B-A +0.063 [-0.024, +0.147]  A~B 0.399
+  CTCF-CTCF              n    22  ceiling 0.000 (512 reads 0.000)  A 0.221  B 0.430  B-A +0.209 [-0.186, +0.603]  A~B 0.425
+sampled r SD: A 0.0588, B 0.0589; expected noise SD at 512 reads 0.0443; observed partial r SD 0.1366
+read-mean SD ratio 0.853 | mean sampled partial r 0.0243 observed 0.0297
+
+######## val: flow e25 (A) vs hidden w8 (B)
+Spearman with observed partial r (pairs 3494); A = pairs_flow_e25.tsv, B = hidden_w8_e25.tsv; A~B = Spearman between the models' sampled r
+  all                    n  3494  ceiling 0.326 (512 reads 0.231)  A 0.142  B 0.133  B-A -0.008 [-0.047, +0.031]  A~B 0.250
+  >= 75 molecules        n  1822  ceiling 0.365 (512 reads 0.261)  A 0.152  B 0.130  B-A -0.022 [-0.075, +0.034]  A~B 0.253
+  >= 100 molecules       n   586  ceiling 0.349 (512 reads 0.234)  A 0.178  B 0.127  B-A -0.051 [-0.146, +0.046]  A~B 0.253
+  2-5 kb                 n  1557  ceiling 0.343 (512 reads 0.239)  A 0.110  B 0.122  B-A +0.012 [-0.046, +0.071]  A~B 0.223
+  5-10 kb                n  1661  ceiling 0.274 (512 reads 0.181)  A 0.176  B 0.143  B-A -0.033 [-0.093, +0.023]  A~B 0.270
+  10-15 kb               n   276  ceiling 0.476 (512 reads 0.410)  A 0.089  B 0.127  B-A +0.038 [-0.102, +0.180]  A~B 0.277
+  other-other            n  2955  ceiling 0.305 (512 reads 0.209)  A 0.124  B 0.104  B-A -0.020 [-0.064, +0.023]  A~B 0.211
+  CTCF-other             n   517  ceiling 0.418 (512 reads 0.330)  A 0.201  B 0.255  B-A +0.054 [-0.033, +0.143]  A~B 0.410
+  CTCF-CTCF              n    22  ceiling 0.000 (512 reads 0.000)  A 0.221  B 0.142  B-A -0.079 [-0.512, +0.340]  A~B 0.423
+sampled r SD: A 0.0588, B 0.0579; expected noise SD at 512 reads 0.0443; observed partial r SD 0.1366
+read-mean SD ratio 0.845 | mean sampled partial r 0.0235 observed 0.0297
+
+######## train: flow e25 (A) vs hidden w1 (B)
+Spearman with observed partial r (pairs 3677); A = pairs_flow_e25.tsv, B = hidden_w1_e25.tsv; A~B = Spearman between the models' sampled r
+  all                    n  3677  ceiling 0.282 (512 reads 0.184)  A 0.128  B 0.087  B-A -0.040 [-0.080, -0.001]  A~B 0.235
+  >= 75 molecules        n  1964  ceiling 0.309 (512 reads 0.203)  A 0.114  B 0.110  B-A -0.003 [-0.055, +0.053]  A~B 0.245
+  >= 100 molecules       n   695  ceiling 0.437 (512 reads 0.332)  A 0.047  B 0.090  B-A +0.043 [-0.047, +0.132]  A~B 0.247
+  2-5 kb                 n  1611  ceiling 0.360 (512 reads 0.258)  A 0.075  B 0.103  B-A +0.028 [-0.033, +0.089]  A~B 0.215
+  5-10 kb                n  1825  ceiling 0.250 (512 reads 0.155)  A 0.149  B 0.074  B-A -0.075 [-0.128, -0.022]  A~B 0.257
+  10-15 kb               n   241  ceiling 0.000 (512 reads 0.000)  A 0.267  B 0.071  B-A -0.196 [-0.347, -0.035]  A~B 0.173
+  CTCF-other             n   572  ceiling 0.371 (512 reads 0.283)  A 0.183  B 0.171  B-A -0.012 [-0.110, +0.082]  A~B 0.295
+  other-other            n  3078  ceiling 0.250 (512 reads 0.150)  A 0.114  B 0.068  B-A -0.046 [-0.089, -0.003]  A~B 0.212
+  CTCF-CTCF              n    27  ceiling 0.544 (512 reads 0.498)  A 0.081  B 0.106  B-A +0.024 [-0.366, +0.423]  A~B 0.650
+sampled r SD: A 0.0589, B 0.0597; expected noise SD at 512 reads 0.0443; observed partial r SD 0.1345
+read-mean SD ratio 0.858 | mean sampled partial r 0.0242 observed 0.0255
+
+######## train: flow e25 (A) vs hidden w8 (B)
+Spearman with observed partial r (pairs 3677); A = pairs_flow_e25.tsv, B = hidden_w8_e25.tsv; A~B = Spearman between the models' sampled r
+  all                    n  3677  ceiling 0.282 (512 reads 0.184)  A 0.128  B 0.082  B-A -0.046 [-0.083, -0.006]  A~B 0.229
+  >= 75 molecules        n  1964  ceiling 0.309 (512 reads 0.203)  A 0.114  B 0.099  B-A -0.014 [-0.068, +0.039]  A~B 0.237
+  >= 100 molecules       n   695  ceiling 0.437 (512 reads 0.332)  A 0.047  B 0.093  B-A +0.046 [-0.047, +0.133]  A~B 0.221
+  2-5 kb                 n  1611  ceiling 0.360 (512 reads 0.258)  A 0.075  B 0.092  B-A +0.017 [-0.042, +0.082]  A~B 0.201
+  5-10 kb                n  1825  ceiling 0.250 (512 reads 0.155)  A 0.149  B 0.072  B-A -0.078 [-0.130, -0.024]  A~B 0.258
+  10-15 kb               n   241  ceiling 0.000 (512 reads 0.000)  A 0.267  B 0.085  B-A -0.182 [-0.340, -0.015]  A~B 0.178
+  CTCF-other             n   572  ceiling 0.371 (512 reads 0.283)  A 0.183  B 0.161  B-A -0.022 [-0.118, +0.077]  A~B 0.286
+  other-other            n  3078  ceiling 0.250 (512 reads 0.150)  A 0.114  B 0.063  B-A -0.051 [-0.096, -0.006]  A~B 0.207
+  CTCF-CTCF              n    27  ceiling 0.544 (512 reads 0.498)  A 0.081  B 0.236  B-A +0.154 [-0.287, +0.583]  A~B 0.587
+sampled r SD: A 0.0589, B 0.0583; expected noise SD at 512 reads 0.0443; observed partial r SD 0.1345
+read-mean SD ratio 0.847 | mean sampled partial r 0.0232 observed 0.0255

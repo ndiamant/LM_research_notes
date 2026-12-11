@@ -1,5 +1,5 @@
 ---
-title: "Sampled CRE-pair coupling of 16 kb SMFNet models: a pair-dense, sample-based metric with ceilings; flow and masked are tied at ~40% of a ~0.35 ceiling; the gap is not labelling efficiency, not haplotype, and not generalisation (training chromosomes score the same), so the models underfit pair coupling; arbitrary binned grids carry almost no reliable signal beyond 2 kb; hidden-span training runs submitted"
+title: "Sampled CRE-pair coupling of 16 kb SMFNet models: a pair-dense, sample-based metric with ceilings; flow and masked are tied at ~40% of a ~0.35 ceiling; the gap is not labelling efficiency, not haplotype, and not generalisation (training chromosomes score the same), so the models underfit pair coupling; arbitrary binned grids carry almost no reliable signal beyond 2 kb; hidden-span (CRE masking) training gives no gain"
 date: 2026-12-10
 project: smfnet
 agent: Claude Code
@@ -8,9 +8,9 @@ sources:
   - 16 kb matched masked/flow pair, epoch 25 (code d79a770, nd_flow_matching; jobs 55080242 masked, 55080244 flow), /scratch/users/diamant/smf_models/GM12878_fiberseq_figwig_16kb_flank1024_alphagenome_unet_attn_muon_ema_k9_dilated_recipe85_25ep_b2095_{masked,flow}/periodic/epoch24.ckpt
   - Val CRE pair table $SCRATCH/smfnet_figwig/long_range/cre_pairs_val/cre_pairs.tsv (chr8, chr20; 3,515 pairs) and training-chromosome table long_range/cre_pairs_train1218/ (chr12, chr18; 3,677 pairs)
   - Samples and scores in $SCRATCH/smfnet_figwig/eval16_pairs/ (val), eval16_pairs_train/ (train), eval16_matched/ (1,000 standard val windows), eval16_pairs/{efficiency,haplotype}/
-  - Hidden-span training code 92d8fee (nd_hidden_spans, dev remote); jobs 55407693 (weight 1) and 55407694 (weight 8)
-  - User discussion, 2026-12-09/10 (enzyme-level inflation of corr-of-corr; binning for power; CRE pairs, not CTCF; haplotype; whether to optimise for long range)
-tags: [smfnet, fiberseq, gm12878, 16kb, long-range, co-accessibility, cre-pairs, flow-matching, masked-diffusion, ceiling, split-half, labelling-efficiency, haplotype, underfitting, hidden-spans]
+  - Hidden-span training code 92d8fee (nd_hidden_spans, dev remote); jobs 55407693 (weight 1) and 55407694 (weight 8); pair-dense evaluation jobs 55520450 (sampling), 55520461 (scoring), 55520493 (summary), outputs in eval16_pairs{,_train}/long16_hidden_w{1,8}_e25*
+  - User discussion, 2026-12-09/11 (enzyme-level inflation of corr-of-corr; binning for power; CRE pairs, not CTCF; haplotype; whether to optimise for long range)
+tags: [smfnet, fiberseq, gm12878, 16kb, long-range, co-accessibility, cre-pairs, flow-matching, masked-diffusion, ceiling, split-half, labelling-efficiency, haplotype, underfitting, hidden-spans, negative-result]
 ---
 
 # Summary
@@ -47,8 +47,17 @@ Findings:
   level removed, the ceiling beyond 2 kb is about 0.06, and both models are near 0.009. The
   0.5–2 kb band is where grid metrics are well measured and have room: models 0.19–0.21 against
   a 0.34 ceiling.
-- **Follow-up runs are submitted.** Two flow runs hide whole CREs, plus matched random spans, in
-  50% of training reads, with a separate loss term weighted 1 or 8.
+- **Hiding CREs in training does not help** (section 6, added 2026-12-11). Two flow runs hid one
+  CRE and one random 200 bp span in 50% of training reads, scored in a separate loss term weighted
+  1 or 8.
+  - Val Spearman: 0.140 (w1) and 0.133 (w8), against flow's 0.142. Both differences are within
+    ±0.04.
+  - Train chromosomes: 0.087 and 0.082 against 0.128, about 0.04 worse, with intervals that just
+    exclude zero.
+  - `val/loss`, the read-mean spread and the mean sampled coupling are unchanged. The hidden-CRE
+    loss plateaus from epoch 3.
+  - *Inference:* a partner element is worth about r²/2 nats per molecule, too little for the
+    likelihood to reward however the hidden term is weighted.
 
 ![Sampled CRE-pair Spearman by subset, train vs val](cre-pair-long-range-gap/pair_spearman_train_val.png)
 
@@ -79,6 +88,8 @@ dark tick: ceiling for a perfect model scored from 512 reads; light tick: noise-
   explainable variance. The 0.5–2 kb grid band is at about 60% of its ceiling.
 - **Not useful.** At ≤500 bp the models are at about 84% of the ceiling. Arbitrary grid bins beyond
   2 kb have no measurable signal.
+- **CRE masking.** Hidden-span training (weight 1 or 8) leaves the CRE-pair Spearman unchanged on
+  val and about 0.04 lower on train. A likelihood term on hidden CREs is not the lever.
 
 # Details
 
@@ -270,10 +281,13 @@ The training loss gives almost nothing for capturing distal coupling of r ≈ 0.
   CRE kilobases away;
 - the case "element hidden, partner visible" barely occurs in training.
 
+Section 6 tested the second point by making that case common. It did not help, which leaves the
+first: the per-molecule reward for coupling is small.
+
 The earlier 2 kb runs also showed small train−val gaps (0.007–0.01) and no gain from more passes
 over each region.
 
-## 6. Follow-up: hidden-span training (submitted)
+## 6. Follow-up: hidden-span training (no gain; added 2026-12-11)
 
 The change is in code `92d8fee`, branch `nd_hidden_spans` (dev remote). The new `SMFNetConfig`
 fields default to off: `hidden_span_read_fraction`, `hidden_span_cre_count`,
@@ -296,10 +310,73 @@ recipe, hidden spans in 50% of reads, weight 1 (job 55407693) and weight 8 (job 
 - the hidden term was 1.7% of the loss at weight 1, about 12% at weight 8;
 - per-call loss on hidden CRE spans was 0.47, against 0.34 on random spans.
 
-Planned evaluation:
-- the block-masking pair score (`score_pairs`, `masking="block"`), which needs no sampling;
-- the sampled CRE-pair Spearman of section 1 on the train and val pair-dense windows, at 2,048
-  reads.
+Both runs completed 25 epochs. The weight 1 run was preempted once and resumed from its last
+checkpoint. Checkpoints: `.../GM12878_fiberseq_figwig_16kb_flank1024_alphagenome_unet_attn_muon_ema_k9_dilated_recipe85_25ep_b2095_flow_hidden50_w{1,8}/periodic/epoch24.ckpt`
+in `/scratch/users/diamant/smf_models/`.
+
+**Training curves** ([results/hidden_curves.txt](cre-pair-long-range-gap/results/hidden_curves.txt),
+from [`hidden_curves.py`](cre-pair-long-range-gap/scripts/hidden_curves.py)):
+
+| Epoch 25 | flow e25 | Hidden w1 | Hidden w8 |
+|---|---|---|---|
+| `val/loss` | 0.14282 | 0.14282 | 0.14302 |
+| Hidden CRE, loss per call (train) | — | 0.3190 | 0.3185 |
+| Hidden random span, loss per call (train) | — | 0.2230 | 0.2230 |
+| Hidden term's share of the loss | — | 1.8% | 12.5% |
+
+- `val/loss` tracks the flow run epoch by epoch for weight 1, and is 0.0002 higher for weight 8.
+- Hidden-CRE loss falls from 0.348 at epoch 1 to 0.326 by epoch 3, then only to 0.319 by epoch 25.
+  The CRE−random gap goes 0.105 → 0.096, and weight 8 moves it by only 0.0005 more than weight 1.
+
+**Sampled CRE-pair metric.** This is section 1's metric on the same val and train pair-dense windows
+as the e25 baselines. Settings: 512 reads, the default 32-step ODE, 8 regions × 128 reads per pass.
+Sampling never hides calls. Code `92d8fee`. Jobs: sampling array 55520450, scoring 55520461,
+summary 55520493. Results from
+[results/hidden_pairs_compare.txt](cre-pair-long-range-gap/results/hidden_pairs_compare.txt);
+differences are hidden-span minus flow e25, with a paired 95% bootstrap over pairs:
+
+| Split, subset | n | Ceiling (512 reads) | flow e25 | w1 | w1 − flow | w8 | w8 − flow |
+|---|---|---|---|---|---|---|---|
+| Val, all | 3,494 | 0.326 (0.231) | 0.142 | 0.140 | −0.001 [−0.040, +0.040] | 0.133 | −0.008 [−0.047, +0.031] |
+| Val, 2–5 kb | 1,557 | 0.343 (0.239) | 0.110 | 0.129 | +0.020 [−0.037, +0.079] | 0.122 | +0.012 [−0.046, +0.071] |
+| Val, 5–10 kb | 1,661 | 0.274 (0.181) | 0.176 | 0.153 | −0.023 [−0.081, +0.034] | 0.143 | −0.033 [−0.093, +0.023] |
+| Val, CTCF–other | 517 | 0.418 (0.330) | 0.201 | 0.264 | +0.063 [−0.024, +0.147] | 0.255 | +0.054 [−0.033, +0.143] |
+| Train, all | 3,677 | 0.282 (0.184) | 0.128 | 0.087 | −0.040 [−0.080, −0.001] | 0.082 | −0.046 [−0.083, −0.006] |
+| Train, 2–5 kb | 1,611 | 0.360 (0.258) | 0.075 | 0.103 | +0.028 [−0.033, +0.089] | 0.092 | +0.017 [−0.042, +0.082] |
+| Train, 5–10 kb | 1,825 | 0.250 (0.155) | 0.149 | 0.074 | −0.075 [−0.128, −0.022] | 0.072 | −0.078 [−0.130, −0.024] |
+| Train, CTCF–other | 572 | 0.371 (0.283) | 0.183 | 0.171 | −0.012 [−0.110, +0.082] | 0.161 | −0.022 [−0.118, +0.077] |
+
+Other long-range statistics did not move:
+
+| | Val: flow / w1 / w8 | Train: flow / w1 / w8 |
+|---|---|---|
+| Read-mean SD ratio | 0.853 / 0.853 / 0.845 | 0.858 / 0.858 / 0.847 |
+| Mean sampled partial r (observed) | 0.024 / 0.024 / 0.024 (0.030) | 0.024 / 0.024 / 0.023 (0.026) |
+| SD of sampled r | 0.059 / 0.059 / 0.058 | 0.059 / 0.060 / 0.058 |
+
+How to read this:
+- **Val: no change.** Every subset's interval includes zero, and the subsets point in different
+  directions.
+- **Train: slightly worse,** by about 0.04, with intervals that only just exclude zero. The drop is
+  all at 5–15 kb. Val shows no such distance pattern, and its 10–15 kb band goes slightly up. So I
+  read the train drop as "no gain, possibly a small loss", not as a systematic long-range penalty.
+  *This is a judgement:* each model was sampled once, and the paired bootstrap is over pairs only.
+- **Sampling noise dominates single runs.** The hidden-span and flow models' sampled pair r agree
+  at Spearman 0.23–0.25, about what flow and masked agree at (0.22). At 512 reads the per-pair
+  noise (SD 0.044) is larger than the model's pair-specific signal. Differences under about 0.03
+  are not resolvable from one run, and none of the val differences exceed that.
+
+*Interpretation (inferred, not tested):* hiding CREs makes "element hidden, partner visible" common,
+but the network still gains little from the partner. Under a pair coupling of r, the partner's call
+is worth about r²/2 nats per molecule. For r ≈ 0.05 that is about 0.001 nats per hidden element. The
+hidden-CRE loss is 0.32 nats per call, summed over every call in the 200 bp span. Raising the weight scales the gradient but not this ratio. The plateau from
+epoch 3 is consistent with the network learning the pileup-level prior for hidden CREs and little
+else. It does not show that the coupling is unlearnable: per molecule it is too small for the
+likelihood to reward. An objective on pair statistics across a sampled set (a set-level loss, or RL
+on a CRE-pair reward with the SDE sampler of the
+[SDE sampler note](sde-sampler-16kb-flow.md)) would be first order in the coupling error.
+
+The block-masking pair score was not run, since the sampled metric already shows no change.
 
 # Related Notes
 
@@ -315,16 +392,21 @@ Planned evaluation:
   and [covariation decline under annealing](../2026-12-02/covariation-decline-annealing.md): the
   2 kb recipe (85% LR floor, β2 0.95) that the 16 kb matched pair uses, and the flow-matching
   background.
+- [SDE sampler for the 16 kb flow model](sde-sampler-16kb-flow.md): the stochastic sampler keeps
+  the metrics within about 0.003 of the ODE at η ≤ 0.5, so RL on a CRE-pair reward is feasible. That
+  is the remaining lever after section 6's negative result.
 
 # Open Questions
 
-- Does hidden-span training raise the sampled CRE-pair Spearman, or the block-masking pair score,
-  on train and val? Is weight 8 needed, or is the natural share enough?
+- Is the train-chromosome drop with hidden spans (−0.04, 5–15 kb) real? It needs a second sampling
+  run, or 2,048 reads, to separate it from sampling noise.
+- Does a set-level objective on pair statistics, or RL on a CRE-pair reward, raise the Spearman
+  where per-molecule likelihood terms (hidden spans) did not?
+- Did the 2026-11-26 capacity runs (4 bottleneck attention layers, coarse dilations) learn more pair
+  coupling than their base? Their pair-dense evaluation was running when this was written.
 - How much of the remaining ceiling (about 0.35) is predictable from sequence at all? Haplotype is
   ruled out; trans state and 3D contacts are not separable with these data.
 - Would 2,048 sampled reads resolve the 5–10 kb flow lead (+0.049) now within noise?
-- Does the masked model gain more from hidden spans than flow? That would need a masked
-  implementation with a fixed weight instead of the 1/mask-rate ELBO weight.
 
 # Sources
 
@@ -383,6 +465,19 @@ Figure, and the hidden-span runs:
 ```bash
 $P python cre-pair-long-range-gap/scripts/make_fig.py out.png   # quantized to 256 colours with Pillow
 for L in 1 8; do sbatch -J hidden_w$L $R/recipe/train16_hidden.sbatch $L; done
+```
+
+Hidden-span evaluation: training curves, then pair-dense sampling, scoring and the comparison
+([`hidden_pairs_common.sh`](cre-pair-long-range-gap/scripts/hidden_pairs_common.sh) holds the task
+list, checkpoints and data settings; code `92d8fee` checked out detached in
+`~/repos/SMFNet_hiddenspan_runs`):
+
+```bash
+$P python $R/recipe/hidden_curves.py
+cd $R/recipe
+sbatch hidden_pairs_sample.sbatch                                     # array 0-3: {w1, w8} x {val, train}
+sbatch --dependency=aftercorr:<sample job> hidden_pairs_score.sbatch  # long16.py per task
+sbatch --dependency=afterany:<score job> hidden_pairs_summary.sbatch  # pairs_compare.py vs flow e25
 ```
 
 The figure is [pair_spearman_train_val.png](cre-pair-long-range-gap/pair_spearman_train_val.png),
