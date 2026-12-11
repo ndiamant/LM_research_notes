@@ -1,5 +1,5 @@
 ---
-title: "Sampled CRE-pair coupling of 16 kb SMFNet models: a pair-dense, sample-based metric with ceilings; flow and masked are tied at ~40% of a ~0.35 ceiling; the gap is not labelling efficiency, not haplotype, and not generalisation (training chromosomes score the same), so the models underfit pair coupling; arbitrary binned grids carry almost no reliable signal beyond 2 kb; hidden-span (CRE masking) training gives no gain"
+title: "Sampled CRE-pair coupling of 16 kb SMFNet models: a pair-dense, sample-based metric with ceilings; flow and masked are tied at ~40% of a ~0.35 ceiling; the gap is not labelling efficiency, not haplotype, and not generalisation (training chromosomes score the same), so the models underfit pair coupling; arbitrary binned grids carry almost no reliable signal beyond 2 kb; neither hidden-span (CRE masking) training nor more capacity (attention layers, coarse dilations) gives a gain"
 date: 2026-12-10
 project: smfnet
 agent: Claude Code
@@ -9,8 +9,9 @@ sources:
   - Val CRE pair table $SCRATCH/smfnet_figwig/long_range/cre_pairs_val/cre_pairs.tsv (chr8, chr20; 3,515 pairs) and training-chromosome table long_range/cre_pairs_train1218/ (chr12, chr18; 3,677 pairs)
   - Samples and scores in $SCRATCH/smfnet_figwig/eval16_pairs/ (val), eval16_pairs_train/ (train), eval16_matched/ (1,000 standard val windows), eval16_pairs/{efficiency,haplotype}/
   - Hidden-span training code 92d8fee (nd_hidden_spans, dev remote); jobs 55407693 (weight 1) and 55407694 (weight 8); pair-dense evaluation jobs 55520450 (sampling), 55520461 (scoring), 55520493 (summary), outputs in eval16_pairs{,_train}/long16_hidden_w{1,8}_e25*
+  - 2026-11-26 capacity runs (code 0d3f031; jobs 53750820 attn4, 53750821 coarse_dil), /scratch/users/diamant/smf_models/GM12878_fiberseq_figwig_16kb_flank1024_additive_emission_jitter_mixed[_attn4|_coarse_dil]_unet_attn_muon_ema_k9_dilated/epoch24-step91275.ckpt; pair-dense evaluation jobs 55523145 (sampling), 55523151 (scoring), 55523153 (summary), outputs in eval16_pairs{,_train}/long16_arch_{base,attn4,coarse_dil}_e25*
   - User discussion, 2026-12-09/11 (enzyme-level inflation of corr-of-corr; binning for power; CRE pairs, not CTCF; haplotype; whether to optimise for long range)
-tags: [smfnet, fiberseq, gm12878, 16kb, long-range, co-accessibility, cre-pairs, flow-matching, masked-diffusion, ceiling, split-half, labelling-efficiency, haplotype, underfitting, hidden-spans, negative-result]
+tags: [smfnet, fiberseq, gm12878, 16kb, long-range, co-accessibility, cre-pairs, flow-matching, masked-diffusion, ceiling, split-half, labelling-efficiency, haplotype, underfitting, hidden-spans, capacity, negative-result]
 ---
 
 # Summary
@@ -58,6 +59,14 @@ Findings:
     loss plateaus from epoch 3.
   - *Inference:* a partner element is worth about r²/2 nats per molecule, too little for the
     likelihood to reward however the hidden term is weighted.
+- **More capacity does not help either** (section 7, added 2026-12-11). Against their own base
+  (masked, emission head, jitter, short batches; val 0.161, train 0.143):
+  - 4 bottleneck attention layers: −0.016 on val and +0.008 on train;
+  - coarse dilated blocks: −0.012 and +0.008.
+  - The models share most of their sampling noise, so the intervals are about ±0.024 and gains
+    above about 0.03 are ruled out.
+  - *Inference:* every lever on the per-molecule objective lands at 0.13–0.16 against a 512-read
+    ceiling of 0.23, which points to training on the pair statistics themselves.
 
 ![Sampled CRE-pair Spearman by subset, train vs val](cre-pair-long-range-gap/pair_spearman_train_val.png)
 
@@ -90,6 +99,8 @@ dark tick: ceiling for a perfect model scored from 512 reads; light tick: noise-
   2 kb have no measurable signal.
 - **CRE masking.** Hidden-span training (weight 1 or 8) leaves the CRE-pair Spearman unchanged on
   val and about 0.04 lower on train. A likelihood term on hidden CREs is not the lever.
+- **Capacity.** 4 bottleneck attention layers or coarse dilated blocks change the CRE-pair Spearman
+  by −0.016 to +0.008 (intervals ±0.024). Capacity and receptive field are not the bottleneck.
 
 # Details
 
@@ -378,6 +389,73 @@ on a CRE-pair reward with the SDE sampler of the
 
 The block-masking pair score was not run, since the sampled metric already shows no change.
 
+## 7. Higher-capacity models (no gain; added 2026-12-11)
+
+These are the 2026-11-26 capacity runs, scored for the first time on the sampled CRE-pair metric.
+They had only been compared on the likelihood pair score, where all three were at 0.07–0.08.
+- **Base:** masked diffusion with the additive emission head, positional jitter and mixed short
+  batches (`..._additive_emission_jitter_mixed_unet_attn_muon_ema_k9_dilated`).
+- **attn4:** the same with 4 bottleneck attention layers instead of 2 (job 53750820).
+- **coarse_dil:** the same with dilated coarse blocks, `unet_coarse_dilations=[2,4,8,16]` (job
+  53750821).
+
+All three were trained for 25 epochs at batch 16 × 2 accumulation, and are scored at epoch 25
+(`epoch24-step91275.ckpt`). They were sampled with their own code (`0d3f031`, detached in
+`~/repos/SMFNet_unet_figwig_arch`) and settings, with `efficiency_dir` given, on the same val and
+train pair-dense windows as sections 1 and 5. Settings: 512 reads, default steps, 8 regions × 128
+reads per pass. Jobs: sampling array 55523145, scoring 55523151, summary 55523153. Results from
+[results/arch_pairs_compare.txt](cre-pair-long-range-gap/results/arch_pairs_compare.txt);
+differences are against base, with a paired 95% bootstrap over pairs:
+
+| Split, subset | n | Ceiling (512 reads) | Base | attn4 | attn4 − base | coarse_dil | coarse_dil − base |
+|---|---|---|---|---|---|---|---|
+| Val, all | 3,494 | 0.326 (0.231) | 0.161 | 0.145 | −0.016 [−0.040, +0.007] | 0.149 | −0.012 [−0.035, +0.011] |
+| Val, 2–5 kb | 1,557 | 0.343 (0.239) | 0.148 | 0.127 | −0.021 [−0.059, +0.016] | 0.143 | −0.005 [−0.040, +0.030] |
+| Val, 5–10 kb | 1,661 | 0.274 (0.181) | 0.174 | 0.165 | −0.009 [−0.042, +0.026] | 0.155 | −0.019 [−0.051, +0.015] |
+| Val, CTCF–other | 517 | 0.418 (0.330) | 0.269 | 0.303 | +0.034 [−0.018, +0.082] | 0.268 | −0.002 [−0.047, +0.043] |
+| Train, all | 3,677 | 0.282 (0.184) | 0.143 | 0.151 | +0.008 [−0.016, +0.033] | 0.151 | +0.008 [−0.016, +0.032] |
+| Train, 2–5 kb | 1,611 | 0.360 (0.258) | 0.144 | 0.143 | −0.001 [−0.035, +0.035] | 0.150 | +0.006 [−0.032, +0.043] |
+| Train, 5–10 kb | 1,825 | 0.250 (0.155) | 0.143 | 0.159 | +0.016 [−0.016, +0.049] | 0.158 | +0.015 [−0.016, +0.046] |
+| Train, CTCF–other | 572 | 0.371 (0.283) | 0.161 | 0.225 | +0.064 [+0.003, +0.127] | 0.192 | +0.031 [−0.024, +0.088] |
+
+| | Val: base / attn4 / coarse_dil | Train: base / attn4 / coarse_dil |
+|---|---|---|
+| Read-mean SD ratio | 1.279 / 1.261 / 1.282 | 1.282 / 1.267 / 1.281 |
+| Mean sampled partial r (observed) | 0.031 / 0.032 / 0.031 (0.030) | 0.031 / 0.030 / 0.029 (0.026) |
+| SD of sampled r | 0.068 / 0.069 / 0.068 | 0.070 / 0.071 / 0.070 |
+
+How to read this:
+- **No capacity gain.** Over all pairs the differences are −0.016 and −0.012 on val and +0.008 on
+  train, all with intervals inside ±0.04.
+- **The comparison is precise.** The three models' sampled pair r agree at Spearman 0.73, against
+  0.22–0.25 for independently trained models (sections 1 and 6). *Inference:* they share the
+  sampling seed and nearly the same function, so most of the sampling noise is common and cancels
+  in the paired difference. The intervals (about ±0.024) rule out gains above about 0.03 on either
+  split.
+- **The one nominal hit is not consistent.** attn4 on train CTCF–other pairs is +0.064
+  [+0.003, +0.127], one of many subsets. On val the same subset is +0.034 with an interval that
+  includes zero.
+
+**Context: the older masked base vs the current flow e25.** These differ in recipe as well as
+architecture (masked with an emission head, jitter and short batches, against flow without them).
+- The older base scores 0.161 on val and 0.143 on train, against flow's 0.142 and 0.128.
+  The differences are not significant: val −0.019 [−0.057, +0.017] (flow − base), train −0.015
+  [−0.052, +0.022].
+- It matches the observed coupling strength (mean sampled partial r 0.031 against 0.030; flow
+  0.024).
+- It overshoots the per-molecule spread (read-mean SD ratio 1.28; flow 0.85), probably from the
+  efficiency draw that the emission head adds on top of the network's own level. *Not checked.*
+- So recipe differences move this metric about as little as capacity does.
+
+**Where this leaves the gap.** Every lever tried on the per-molecule likelihood objective lands at
+0.13–0.16 against a 512-read ceiling of 0.23 (val). That covers masked vs flow, two capacity
+increases, hidden CREs at two weights, and the labelling-efficiency and haplotype corrections.
+*Inference:* the models are not limited by capacity or receptive field. They are limited by how
+little the per-molecule objective rewards pair coupling. That points to a training signal on the
+pair statistics themselves, a set-level loss or RL on a CRE-pair reward. A partner-only fine-tune,
+the last likelihood-based variant, was running when this was written: the target CRE is predicted
+from one distant partner with the rest of the read hidden.
+
 # Related Notes
 
 - [Long-range evaluation suite for 16 kb models](../2026-11-16/long-range-evaluation-suite.md):
@@ -402,8 +480,11 @@ The block-masking pair score was not run, since the sampled metric already shows
   run, or 2,048 reads, to separate it from sampling noise.
 - Does a set-level objective on pair statistics, or RL on a CRE-pair reward, raise the Spearman
   where per-molecule likelihood terms (hidden spans) did not?
-- Did the 2026-11-26 capacity runs (4 bottleneck attention layers, coarse dilations) learn more pair
-  coupling than their base? Their pair-dense evaluation was running when this was written.
+- Does a partner-only fine-tune (target CRE predicted from one distant partner, the rest of the
+  read hidden) change the sampled coupling relative to a matched standard fine-tune?
+- Why does the older masked emission-head base match the observed mean coupling (0.031 vs 0.030)
+  while flow undershoots it (0.024), without a better Spearman? Is the 1.28 read-mean SD ratio
+  the emission head's efficiency draw?
 - How much of the remaining ceiling (about 0.35) is predictable from sequence at all? Haplotype is
   ruled out; trans state and 3D contacts are not separable with these data.
 - Would 2,048 sampled reads resolve the 5–10 kb flow lead (+0.049) now within noise?
@@ -478,6 +559,16 @@ cd $R/recipe
 sbatch hidden_pairs_sample.sbatch                                     # array 0-3: {w1, w8} x {val, train}
 sbatch --dependency=aftercorr:<sample job> hidden_pairs_score.sbatch  # long16.py per task
 sbatch --dependency=afterany:<score job> hidden_pairs_summary.sbatch  # pairs_compare.py vs flow e25
+```
+
+Capacity-run evaluation ([`arch_pairs_common.sh`](cre-pair-long-range-gap/scripts/arch_pairs_common.sh)
+holds the task list and checkpoints; code `0d3f031` detached in `~/repos/SMFNet_unet_figwig_arch`):
+
+```bash
+cd $R/recipe
+sbatch arch_pairs_sample.sbatch                                     # array 0-5: {base, attn4, coarse_dil} x {val, train}
+sbatch --dependency=aftercorr:<sample job> arch_pairs_score.sbatch  # long16.py per task
+sbatch --dependency=afterany:<score job> arch_pairs_summary.sbatch  # pairs_compare.py vs base, and base vs flow e25
 ```
 
 The figure is [pair_spearman_train_val.png](cre-pair-long-range-gap/pair_spearman_train_val.png),
