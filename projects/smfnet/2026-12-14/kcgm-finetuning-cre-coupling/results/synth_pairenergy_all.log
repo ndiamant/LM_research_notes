@@ -1,0 +1,32 @@
+d79a770 unet_dropout: per-read channel dropout on every U-Net conv block's residual branch
+Preparing split: val
+val: 994 regions in bounds, 994 with at least 32 molecules covering 75% of the centred SMF window
+chr12:89846910-89865408 (val): 5 CREs at [8667, 9842, 10991, 14992, 16184], 79 observed reads
+chr12:64608304-64626802 (val): 5 CREs at [1387, 2482, 9953, 12039, 16184], 68 observed reads
+Preparing split: val
+val: 1000 regions in bounds, 1000 with at least 32 molecules covering 75% of the centred SMF window
+chr8:98719150-98737648 (val): 5 CREs at [6972, 8178, 12592, 14025, 16184], 77 observed reads
+synthetic target: pair (1, 3), beta 0.5: pool partial r [0.117, 0.094, 0.169, 0.09, 0.061, 0.068, 0.055, 0.071, 0.021, 0.055] -> target [0.181, 0.156, 0.25, 0.063, 0.084, 0.475, 0.178, 0.194, 0.041, 0.124]
+kernel pair_energy: initial MMD^2 0.2679 (per batch [-0.04, 0.1774, 0.6664]), coefficient SD 1.52
+training 8.57M parameters (all); kernel scale 6.578
+[eval 0] chr12:89846910-89865408 target: MMD 0.3833 energy 0.0101 pair r MAE 0.0949 pearson 0.820 mean r 0.081 (obs 0.175) level SD 0.936 profile r 0.9941 acc 0.0898 (obs 0.0902)
+[eval 0] chr12:64608304-64626802 control: MMD 4.5348 energy 0.1200 pair r MAE 0.1326 pearson 0.173 mean r 0.048 (obs 0.136) level SD 0.683 profile r 0.9680 acc 0.1300 (obs 0.1321)
+[eval 0] chr8:98719150-98737648 control: MMD 2.3582 energy 0.0773 pair r MAE 0.1204 pearson 0.028 mean r 0.049 (obs 0.165) level SD 0.716 profile r 0.9475 acc 0.0724 (obs 0.0839)
+step 5: MMD^2 batch 0.3956 KL nan grad norm 1.12e+03 (7.7 s)
+step 10: MMD^2 batch 0.2740 KL nan grad norm 1.72e+03 (7.7 s)
+step 15: MMD^2 batch 3.4183 KL nan grad norm 3.05e+03 (7.7 s)
+step 20: MMD^2 batch 2.5588 KL nan grad norm 2.2e+03 (7.7 s)
+step 25: MMD^2 batch 0.5118 KL 170.276 grad norm 757 (8.5 s)
+[eval 25] chr12:89846910-89865408 target: MMD 1.0777 energy 0.0087 pair r MAE 0.0660 pearson 0.728 mean r 0.131 (obs 0.175) level SD 0.977 profile r 0.9581 acc 0.1186 (obs 0.0902)
+[eval 25] chr12:64608304-64626802 control: MMD 5.4867 energy 0.1332 pair r MAE 0.1180 pearson 0.088 mean r 0.073 (obs 0.136) level SD 0.711 profile r 0.9633 acc 0.1687 (obs 0.1321)
+[eval 25] chr8:98719150-98737648 control: MMD 2.1673 energy 0.0496 pair r MAE 0.1121 pearson 0.091 mean r 0.088 (obs 0.165) level SD 0.724 profile r 0.9113 acc 0.0915 (obs 0.0839)
+step 30: MMD^2 batch -0.0028 KL nan grad norm 1.12e+03 (7.7 s)
+step 35: MMD^2 batch 0.3682 KL nan grad norm 908 (7.7 s)
+step 40: MMD^2 batch 0.5566 KL nan grad norm 1.27e+03 (7.7 s)
+step 45: MMD^2 batch 1.6842 KL nan grad norm 748 (7.7 s)
+step 50: MMD^2 batch 2.1961 KL 115.794 grad norm 2.25e+03 (8.5 s)
+[eval 50] chr12:89846910-89865408 target: MMD 2.2646 energy 0.0541 pair r MAE 0.0866 pearson 0.829 mean r 0.090 (obs 0.175) level SD 0.750 profile r 0.9708 acc 0.0761 (obs 0.0902)
+[eval 50] chr12:64608304-64626802 control: MMD 6.1179 energy 0.1545 pair r MAE 0.1260 pearson -0.018 mean r 0.072 (obs 0.136) level SD 0.571 profile r 0.9629 acc 0.1189 (obs 0.1321)
+[eval 50] chr8:98719150-98737648 control: MMD 5.8985 energy 0.1550 pair r MAE 0.1194 pearson -0.011 mean r 0.062 (obs 0.165) level SD 0.541 profile r 0.9113 acc 0.0584 (obs 0.0839)
+step 55: MMD^2 batch 3.8670 KL nan grad norm 2.37e+03 (7.7 s)
+step 60: MMD^2 batch 1.1563 KL nan grad norm 2.34e+03 (7.7 s)
