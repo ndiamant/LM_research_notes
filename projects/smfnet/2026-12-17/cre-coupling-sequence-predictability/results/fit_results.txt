@@ -1,0 +1,36 @@
+train pairs 37351 on ['chr10', 'chr11', 'chr12', 'chr13', 'chr14', 'chr15', 'chr16', 'chr17', 'chr18', 'chr19', 'chr2', 'chr21', 'chr22', 'chr4', 'chr5', 'chr7', 'chr9', 'chrX']; val pairs 3515; class match 1.000
+val noise-free ceiling 0.327 (split-half Spearman 0.056)
+generative flow e25, mean of 4 seeds: Spearman 0.173 [0.138, 0.206] (n 3494)
+
+features               model  val Spearman [95%]         partial | gen top-10% obs r
+basic                  ridge  0.083 [0.048, 0.115]                +0.052         0.078
+basic                  gbm    0.075 [0.043, 0.109]                +0.046         0.071
+basic+marginal         ridge  0.172 [0.139, 0.202]                +0.124         0.108
+basic+marginal         gbm    0.169 [0.134, 0.200]                +0.120         0.112
+basic+ag               ridge  0.143 [0.111, 0.173]                +0.104         0.086
+basic+ag               gbm    0.137 [0.105, 0.169]                +0.103         0.089
+basic+smf              ridge  0.113 [0.082, 0.147]                +0.082         0.077
+basic+smf              gbm    0.123 [0.089, 0.157]                +0.095         0.076
+basic+marginal+ag      ridge  0.186 [0.153, 0.217]                +0.137         0.122
+basic+marginal+ag      gbm    0.192 [0.157, 0.222]                +0.143         0.122
+dist+ag                ridge  0.129 [0.098, 0.162]                +0.092         0.090
+dist+ag                gbm    0.127 [0.094, 0.159]                +0.093         0.087
+
+all val pairs: mean observed r 0.029
+
+dist+ag ridge: by predicted decile (observed full / half 2 / generative model)
+decile     1      2      3      4      5      6      7      8      9      10
+obs    -0.002  0.016  0.018  0.024  0.024  0.025  0.031  0.026  0.042  0.090
+half2   0.003  0.014  0.023  0.024  0.029  0.022  0.025  0.023  0.041  0.085
+gen     0.013  0.016  0.015  0.017  0.016  0.021  0.022  0.023  0.034  0.068
+
+basic+marginal+ag ridge: by predicted decile (observed full / half 2 / generative model)
+decile     1      2      3      4      5      6      7      8      9      10
+obs     0.004  0.008  0.012  0.005  0.022  0.014  0.032  0.024  0.052  0.122
+half2   0.006 -0.001  0.020  0.006  0.019  0.009  0.034  0.020  0.056  0.120
+gen     0.009  0.012  0.012  0.013  0.016  0.013  0.020  0.028  0.037  0.084
+
+combined (rank average with the generative model's 4-seed signal), and top predicted decile
+  dist+ag              ridge combined Spearman 0.175 [0.142, 0.206]; top decile observed 0.091 vs generative 0.068, gap +0.023 [+0.009, +0.037]; ratio 0.75
+  basic+ag             ridge combined Spearman 0.184 [0.151, 0.216]; top decile observed 0.087 vs generative 0.069, gap +0.018 [+0.002, +0.033]; ratio 0.79
+  basic+marginal+ag    gbm   combined Spearman 0.204 [0.171, 0.235]; top decile observed 0.124 vs generative 0.085, gap +0.038 [+0.023, +0.052]; ratio 0.69

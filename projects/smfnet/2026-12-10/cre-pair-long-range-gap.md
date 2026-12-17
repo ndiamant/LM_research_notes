@@ -368,6 +368,9 @@ Other long-range statistics did not move:
 How to read this:
 - **Val: no change.** Every subset's interval includes zero, and the subsets point in different
   directions.
+- *Update 2026-12-17:* a matched standard fine-tune of flow e25 also scores 0.085 on train, so the
+  train drop below is most likely flow e25's own train score being high by sampling chance, not a
+  hidden-span effect ([sequence-predictability note, section 1](../2026-12-17/cre-coupling-sequence-predictability.md)).
 - **Train: slightly worse,** by about 0.04, with intervals that only just exclude zero. The drop is
   all at 5–15 kb. Val shows no such distance pattern, and its 10–15 kb band goes slightly up. So I
   read the train drop as "no gain, possibly a small loss", not as a systematic long-range penalty.
