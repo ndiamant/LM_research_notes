@@ -117,26 +117,31 @@ Include small PNG figures when a plot shows a finding better than prose or a tab
 
 ## Agent Instruction File
 
-`CLAUDE.md` in the repository root is a symlink to this file. Codex and Claude Code read the same contract; edit `AGENTS.md` only.
+`AGENTS.md` is read natively by Codex and Antigravity CLI (`agy`). `CLAUDE.md` in the repository root is a symlink to this file for Claude Code. All three agents read the same contract; edit `AGENTS.md` only.
 
 ## Skill Source
 
-The tracked source for the `write-research-note` skill lives at `skills/write-research-note/`. It is agent-neutral: Codex invokes it as `$write-research-note`, Claude Code as `/write-research-note`.
+The tracked source for the `write-research-note` skill lives at `skills/write-research-note/`. It is agent-neutral: Codex invokes it as `$write-research-note`; Claude Code and Antigravity CLI (`agy`) invoke it as `/write-research-note`.
 
-Both cross-project installs are symlinks back to the tracked source, so there is no copy to keep in sync:
+All cross-project installs are symlinks back to the tracked source, so there is no copy to keep in sync:
 
 ```text
-~/.codex/skills/write-research-note   -> skills/write-research-note/
-~/.claude/skills/write-research-note  -> skills/write-research-note/
+~/.codex/skills/write-research-note          -> skills/write-research-note/
+~/.claude/skills/write-research-note         -> skills/write-research-note/
+~/.gemini/config/skills/write-research-note  -> skills/write-research-note/
 ```
 
-Editing `skills/write-research-note/SKILL.md` updates both agents immediately. If either symlink is missing, recreate it:
+`.agents/skills.json` also registers `skills/` for `agy` inside this repository so fresh clones work out of the box without installing the global symlink first.
+
+Editing `skills/write-research-note/SKILL.md` updates all agents immediately. If a symlink is missing, recreate it:
 
 ```bash
 ln -s /home/users/diamant/repos/LM_research_notes/skills/write-research-note ~/.claude/skills/write-research-note
+mkdir -p ~/.gemini/config/skills
+ln -s /home/users/diamant/repos/LM_research_notes/skills/write-research-note ~/.gemini/config/skills/write-research-note
 ```
 
-`skills/write-research-note/agents/openai.yaml` is Codex-only interface metadata; Claude Code ignores it.
+`skills/write-research-note/agents/openai.yaml` is Codex-only interface metadata; Claude Code and `agy` ignore it.
 
 ## Git Workflow
 
