@@ -6,7 +6,7 @@ agent: Claude Opus 5 (Claude Code)
 status: draft
 sources:
   - /g/krebs/cdoyle/DrosEmbryo_SMF_analysis (EMBL Seneca)
-  - Email from Colm Doyle (cdoyle@embl.de), four mBED paths
+  - Email from Colm Doyle (EMBL), four mBED paths
   - /g/krebs/boulanger/DB/Annotation_genome/Dmelanogaster/dm6
 tags:
   - drosophila
@@ -37,6 +37,9 @@ Three findings, in order of importance:
    embryo RNAPII-2SP experiment.
 3. **S2 cells (DMSO) do have the signal**, by every measure, and come with a
    matched accessibility mBED on the same molecules. **Decision: prototype on S2.**
+   The SMF channel can additionally be trained on the embryo data, since a
+   missing Pol II channel costs nothing under independent per-modality masking
+   — see *Details* §5.
 
 The reference genome question is settled from the pipeline's own recorded
 parameters — UCSC **dm6**, identical for both modalities — so there was no need
@@ -77,6 +80,12 @@ while SMF accessibility is strong in both; per-TSS, 29.8% of S2 promoters exceed
   (29.8%), **11.3%** of molecules HMM-marked, median per-TSS enrichment 1.178.
 - **Option C (model the raw Pol II methylation calls as a second channel) is
   comfortably viable on S2** and not viable on the embryo. See *Details*.
+- **Asymmetric training is viable and recommended:** train the SMF channel on
+  embryo R1 + R2 + S2 and the Pol II channel on S2 only, treating embryo
+  molecules as having a wholly-missing Pol II channel. Pooled SMF reaches
+  1,233x at 2 kb and 210x at 16 kb; Pol II stays S2-only and caps at ~2-4 kb.
+  Requires sample conditioning: S2 and embryo differ in the SMF channel too
+  (per-read methylation 0.368 vs 0.280).
 - Proposed split: **train chr2L + chr3R + chrX + chr4, val chr2R, test chr3L**;
   drop chrY, chrM and all `chrUn_*`.
 
@@ -439,7 +448,65 @@ discussing input/output encoding changes first):
 - Expect to need **per-channel loss weighting**: the Pol II channel has 3.3x more
   sites per bp than SMF and a ~50x lower positive rate.
 
-## 5. Proposed chromosome split
+## 5. Asymmetric training: SMF on both datasets, Pol II on S2 only
+
+The independent per-modality masking times make this natural rather than a hack.
+An embryo molecule is simply one whose **Pol II channel is entirely missing**,
+which SMFNet's existing missing-call code already represents; the masked
+cross-entropy then contributes no Pol II loss terms for that molecule, and the
+embryo data trains only the SMF marginal. No new mechanism is needed beyond
+admitting a wholly-absent channel.
+
+The payoff is that the two datasets' weaknesses are complementary (§2.2): the
+embryo has the depth and the long reads, S2 has the Pol II signal.
+
+Pooling embryo R1 + embryo R2 + S2 for the SMF channel (R2 SMF: 14,440,918 reads,
+mean 3,240 bp, 349x, p50 1,701 bp — Colm says the replicates correlate well and
+can be merged):
+
+| window | SMF pooled (R1+R2+S2) | SMF depth | Pol II (S2 only) | Pol II depth |
+|---|---|---|---|---|
+| 2,048 bp | 27,603,992 | **1,233x** | 6,689,214 | **233x** |
+| 4,096 bp | 14,045,488 | 942x | 2,664,371 | 147x |
+| 8,192 bp | 5,773,572 | **587x** | 721,506 | **66x** |
+| 16,384 bp | 1,311,371 | **210x** | 96,665 | 15x |
+
+SMF at 16 kb reaches 210x from 1.31 M molecules — a genuinely trainable
+long-range accessibility model, which neither dataset supports alone. The Pol II
+channel still caps at ~2-4 kb.
+
+At a 2 kb window, S2 molecules are **~24%** of the pooled SMF set
+(6,584,797 of 27,603,992), so roughly a quarter of each batch would carry
+cross-modal supervision.
+
+**The hard part is domain shift, not plumbing.** S2 cells and 2-3 hr embryos are
+different biological systems, and they differ measurably in the SMF channel
+itself: mean per-read methylation **0.368 (S2) vs 0.280 (embryo R1)**, and bulk
+TSS accessibility enrichment 1.93x vs 1.53x. Pooling without conditioning would
+have the model learn a blend of two accessibility landscapes. Two existing
+mechanisms apply directly:
+
+- the `nd_condition` branch's **zero-initialised per-read FiLM conditioning with
+  label dropout for classifier-free guidance** (2026-12-16 note) — a sample /
+  cell-type token is exactly the shape it already accepts;
+- **`b_m` conditioning** from the cardioid work, which is the right handle for
+  the 0.368 vs 0.280 global labelling difference specifically.
+
+*Speculative, flagged as such:* with a sample token in place, one could ask the
+model to generate **embryo** Pol II — transferring a cross-modal mapping learned
+only on S2 to the embryo condition. That is the scientifically interesting payoff
+and arguably the main reason to do asymmetric training rather than training on S2
+alone, but nothing here tests whether the mapping transfers across cell types, and
+there is no embryo Pol II ground truth to validate it against. Treat it as a
+hypothesis, not a plan.
+
+Open risk worth stating: the SMF channel gets ~4x more data than the Pol II
+channel sees, so the shared trunk will be fit mostly by accessibility. Whether
+that helps the Pol II channel (better sequence representations) or starves it
+(gradient imbalance) is an empirical question; per-channel loss weighting is the
+obvious knob.
+
+## 6. Proposed chromosome split
 
 dm6 main chromosomes: chr2L 23,513,712; chr2R 25,286,936; chr3L 28,110,227;
 chr3R 32,079,331; chr4 1,348,131; chrX 23,542,271; chrY 3,667,352; chrM 19,524.
@@ -534,10 +601,17 @@ Two mistakes worth not repeating, both recorded in `scripts/README.md`:
   `/scratch` has 39 TB free and is writable. Unresolved whether to convert S2
   (9.8 GB SMF + 33.7 GB Pol II mBED) or the embryo's 214 GB.
 - Whether the `chrUn_*` scaffolds and chr4 are worth keeping at all.
+- For the asymmetric plan: does a sample/cell-type condition token suffice to
+  keep the two accessibility landscapes separate, or does the Pol II channel
+  need its own trunk? And does a cross-modal mapping learned on S2 transfer to
+  the embryo condition at all — untested, and untestable without embryo Pol II
+  ground truth.
+- Whether to pull in the other embryo DE_SMF runs (1_2hr, and the many 2_4hr
+  marks) to enlarge the SMF-only pool further.
 
 # Sources
 
-- Email from Colm Doyle (cdoyle@embl.de) with the four mBED paths, the
+- Email from Colm Doyle (EMBL) with the four mBED paths, the
   1_2hr/2_3hr timepoints, the R1/R2 mergeability note, and the offer of
   HMM-split marked reads.
 - `/g/krebs/cdoyle/DrosEmbryo_SMF_analysis/SMF_ONT/20260714_WT_embryo_2_3hr_chrSMF_RNAPII_2SP_R1/`
