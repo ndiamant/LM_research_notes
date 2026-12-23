@@ -100,3 +100,15 @@ export SMFNET_SCRATCH=/scratch/diamant/pol2_assessment
 The original run used a session scratch directory that no longer exists, so the
 intermediates must be regenerated from steps 1-2 and 4-5 before the analysis
 scripts will run.
+
+## 8. Read-length quantiles and depth by window width
+
+`read_length_quantiles.sh <LABEL> <read_stats.bed.gz>` builds a 1 bp-resolution
+length histogram over the six usable chromosomes and reports exact quantiles plus,
+for each candidate training width, the number of reads at least that long and the
+depth they contribute. ~2-3 min per file; run the four in parallel.
+
+Watch the genome constant: the six usable chromosomes sum to **133,880,608 bp**
+(chr2L 23,513,712 + chr2R 25,286,936 + chr3L 28,110,227 + chr3R 32,079,331 +
+chr4 1,348,131 + chrX 23,542,271). A first run of this used 134,880,608 and
+understated every depth by 0.75%.

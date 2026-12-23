@@ -57,6 +57,13 @@ while SMF accessibility is strong in both; per-TSS, 29.8% of S2 promoters exceed
 - dm6 is 1,870 contigs / 143,726,002 bp; the 8 main chromosomes are 137,567,484 bp
   (95.7%). The 1,862 `chrUn_*` scaffolds carry 3.1% of SMF coverage — drop them.
 - Embryo SMF: 34.8 M reads, mean 3,431 bp, ~700x depth, 96.3% of bins >= 400x.
+- Read lengths are heavily right-skewed: **median 1,680 bp** (embryo Pol II)
+  against a 3,311 bp mean, p90 8,545 bp, max 78,225 bp.
+- **Depth by training-window width** is the number that matters for long-range
+  work. Embryo: 715x at 2 kb, 378x at 8 kb, 142x at 16 kb. S2: 233x at 2 kb,
+  66x at 8 kb, 15x at 16 kb. The embryo supports 16 kb windows but has no Pol II
+  signal; S2 has the signal but only supports ~2-4 kb. **Prototyping on S2 means
+  a 2 kb window.**
 - Embryo Pol II: 37.5 M reads, mean 3,307 bp, background A-methylation 0.0101,
   bulk TSS enrichment **1.21x**, only **703 of 12,635** promoters above
   (z>3 and >1.5x), median per-TSS enrichment **1.002**.
@@ -206,8 +213,64 @@ the `read_stats` files confirm the original figure.
 | >= 8,192 bp | 10.9% | 10.5% | 4.4% | 4.3% |
 | >= 16,384 bp | 2.7% | 2.9% | 0.6% | 0.6% |
 
-The 2,048 bp recipe fits both datasets. 8 kb and 16 kb work is **not** supported
-here: 10% of embryo reads and only 4% of S2 reads reach 8 kb.
+### 2.1 Length quantiles
+
+The mean is a poor summary: the distribution is heavily right-skewed, so **half
+the reads are under 1.7 kb** even though the mean is ~3.3 kb. Exact quantiles
+from a 1 bp-resolution histogram over the six main chromosomes (chr2L, chr2R,
+chr3L, chr3R, chr4, chrX = 133,880,608 bp):
+
+| | p1 | p5 | p10 | p25 | **p50** | p75 | p90 | p95 | p99 | p99.9 | max |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Embryo Pol II | 110 | 247 | 374 | 761 | **1,680** | 3,843 | 8,545 | 12,651 | 21,401 | 31,723 | 78,225 |
+| Embryo SMF | 151 | 302 | 440 | 857 | **1,818** | 4,108 | 8,930 | 13,034 | 21,740 | 32,003 | 78,225 |
+| S2 Pol II | 112 | 254 | 394 | 788 | **1,620** | 3,019 | 5,437 | 7,682 | 14,117 | 24,013 | 73,749 |
+| S2 SMF | 140 | 293 | 435 | 834 | **1,673** | 3,083 | 5,532 | 7,800 | 14,251 | 24,150 | 73,749 |
+
+The embryo tail is substantially longer than S2's: p90 is 8.5 kb vs 5.4 kb and
+p99 is 21.4 kb vs 14.1 kb.
+
+### 2.2 How much data survives at each training window width
+
+A read can only train a window it spans, so the quantity that matters for
+long-range work is the **depth contributed by reads of at least that length**.
+Counts are over the six main chromosomes (so totals are lower than the
+all-contig counts in the table above: 34.4 M of 37.5 M embryo Pol II reads, and
+16.6 M of 17.4 M S2 Pol II reads).
+
+| window | embryo Pol II | embryo depth | S2 Pol II | S2 depth |
+|---|---|---|---|---|
+| 1,024 bp | 22,842,318 (66.4%) | **804x** | 11,066,973 (66.7%) | **282x** |
+| 2,048 bp | 14,854,828 (43.2%) | **715x** | 6,689,214 (40.3%) | **233x** |
+| 3,072 bp | 10,545,371 (30.6%) | 634x | 4,050,631 (24.4%) | 184x |
+| 4,096 bp | 8,100,335 (23.5%) | 570x | 2,664,371 (16.1%) | 147x |
+| 6,144 bp | 5,287,501 (15.4%) | 464x | 1,325,978 (8.0%) | 98x |
+| 8,192 bp | 3,656,394 (10.6%) | **378x** | 721,506 (4.3%) | **66x** |
+| 12,288 bp | 1,830,893 (5.3%) | 242x | 257,907 (1.6%) | 32x |
+| 16,384 bp | 887,251 (2.6%) | **142x** | 96,665 (0.6%) | **15x** |
+| 24,576 bp | 181,093 (0.5%) | 39x | 14,550 (0.1%) | 3x |
+
+The SMF channel tracks the Pol II channel to within ~1% at every width in both
+datasets (e.g. embryo SMF 3,647,286 reads / 377x at 8 kb), so the two modalities
+impose the same width ceiling and the shared-molecule set is not the limiting
+factor.
+
+**This corrects an earlier reading of the threshold percentages.** "Only 10% of
+reads reach 8 kb" sounds disqualifying but is not, because long reads carry
+disproportionately many bases: that 10.6% of embryo reads still gives **378x at
+8 kb and 142x at 16 kb**. Long-range training is comfortably supported on the
+embryo data. It is **not** supported on S2, where 8 kb leaves 66x and 16 kb
+leaves 15x from under 100,000 reads.
+
+So the two datasets fail in opposite directions, which is worth stating plainly:
+
+- **Embryo** — ample depth out to 16 kb, but no Pol II signal.
+- **S2** — real Pol II signal, but only enough depth for 1-4 kb windows.
+
+Prototyping on S2 therefore means accepting a **2 kb window** (233x / 230x, the
+same width as the existing 100-epoch recipe), and treating 8 kb+ joint modelling
+as something that needs either a working embryo Pol II experiment or deeper S2
+sequencing. A 4 kb S2 run at ~146x is a plausible middle step.
 
 Per-chromosome 1024 bp bin depth (main chromosomes):
 
