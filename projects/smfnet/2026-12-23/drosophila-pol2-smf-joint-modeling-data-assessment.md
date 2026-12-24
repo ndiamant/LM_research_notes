@@ -1,5 +1,5 @@
 ---
-title: "Drosophila SMF + RNA Pol-II joint modeling: Colm Doyle's mBED data assessed on dm6 (SMF excellent at ~700x; the 2-3 hr embryo Pol II channel has no promoter signal — 1.21x bulk TSS, 703/12,635 TSSs, HMM tracts at 1.04x chance vs 1.76x for an H3K4me3 control — while S2 DMSO gives 2.52x, 3,756/12,603 TSSs and 11.3% HMM-marked molecules, so prototype on S2; proposed split train chr2L+chr3R+chrX+chr4 / val chr2R / test chr3L; two-channel figwig converter built on nd_chromsmf and all three datasets converted, which revealed the two channels are aligned independently and disagree on placement for 0.26% of shared reads)"
+title: "Drosophila SMF + RNA Pol-II joint modeling: Colm Doyle's mBED data assessed on dm6 (SMF excellent at ~700x; the 2-3 hr embryo Pol II channel has no promoter signal — 1.21x bulk TSS, 703/12,635 TSSs, HMM tracts at 1.04x chance vs 1.76x for an H3K4me3 control — while S2 DMSO gives 2.52x, 3,756/12,603 TSSs and 11.3% HMM-marked molecules, so prototype on S2; proposed split train chr2L+chr3R+chrX+chr4 / val chr2R / test chr3L; two-channel figwig converter built on nd_chromsmf and all three datasets converted, which revealed the two channels are aligned independently and disagree on placement for 0.26% of shared reads; then, on review, that ONT simplex reads carry calls on one strand per molecule — + on C/A, - on G/T, 0 mixed of 800 — so the cg_gc mask would silently drop half the SMF data and sampling must unmask one strand per read, and that --target-depth 256 thinning was the wrong default since 4,096 lanes is lossless for 3 MB more)"
 date: 2026-12-23
 project: smfnet
 agent: Claude Opus 5 (Claude Code)
@@ -9,6 +9,7 @@ sources:
   - Email from Colm Doyle (EMBL), four mBED paths
   - /g/krebs/boulanger/DB/Annotation_genome/Dmelanogaster/dm6
   - kundajelab/SMFNet-dev@nd_chromsmf (data_preparation/chromSMF)
+  - data_preparation/SMF-ONT/extract_mbed.py and vendor/nf-smfont (strand handling)
 tags:
   - drosophila
   - dimelo
@@ -16,6 +17,8 @@ tags:
   - multimodal
   - data-assessment
   - data-conversion
+  - strand
+  - negative-result-corrected
   - negative-result
 ---
 
@@ -55,6 +58,18 @@ the derived tracks could not show: **the SMF and Pol II channels are aligned
 independently, and for 0.26% of shared read IDs they place the molecule somewhere
 genuinely different** (§7.3). Those pairings are rejected rather than merged; merging
 them fabricates molecules spanning both loci.
+
+**Update 2026-12-24 (second pass, after a code review of the converter).** Two things
+about the converted data need revising before it is trained on, both in *Details* §8-9.
+ONT simplex reads carry calls on **one strand per molecule** — `+` molecules on `C`/`A`,
+`-` molecules on `G`/`T` — which the strand-collapsed derived tracks of §§1-6 hid
+completely. A loader using the existing `cg_gc` eligible-site mask would silently drop
+about half the SMF data, and sampling must unmask one strand per molecule or it doubles
+the call density. Separately, the `--target-depth 256` thinning used for the §7.2 files
+**was the wrong default**: extra lanes are nearly free on disk, unthinned S2 chr4 is
+lossless at 4,096 lanes, and thinning therefore discarded more molecules than simply
+raising the cap would have. Both point to one reconversion that records strand and stops
+thinning.
 
 ![Pol II and SMF signal at CAGE TSSs, embryo vs S2](drosophila-pol2-smf-joint-modeling-data-assessment/pol2_signal.png)
 
@@ -99,6 +114,14 @@ while SMF accessibility is strong in both; per-TSS, 29.8% of S2 promoters exceed
   (per-read methylation 0.368 vs 0.280).
 - Proposed split: **train chr2L + chr3R + chrX + chr4, val chr2R, test chr3L**;
   drop chrY, chrM and all `chrUn_*`.
+- **ONT simplex reads carry calls on one strand per molecule** (`+` -> SMF on `C`,
+  Pol II on `A`; `-` -> `G` and `T`), verified at 400 reads per channel with zero mixed
+  reads. `get_valid_mask` for `cg_gc` returns top-strand `C` only, so a loader using it
+  loses ~half the SMF data silently; and since no molecule has both strands, sampling
+  must unmask one strand per read or it doubles the call density. §8.
+- **Thinning to 256x was the wrong default.** Extra lanes are nearly free on disk
+  (41 -> 44 MB for 8x), and unthinned S2 chr4 is lossless at 4,096 lanes, so thinning
+  discarded more than a higher cap would. Reconvert with `--target-depth 0`. §9.
 - **The two channels are aligned independently.** For 0.26% of shared read IDs
   (41,536 of 15.8 M) the SMF and DiMeLo mBEDs place the molecule at genuinely
   different loci; those pairings must be rejected, not merged over their union. Rates
@@ -582,13 +605,19 @@ read_id`. `has_pol2` is what lets an SMF-only sample sit in the same pooled set 
 §5. `figwig_windows.py` reads only `start`/`end` from these tables, so the existing
 region-selection step runs against them unchanged.
 
-Depth thinning is not optional. At 512 lanes the raw pileups lose **98-99%** of
-molecules (max depth: embryo chr4 5,423, chr2L 15,225, chrX 61,988), and even 3,072
-lanes still loses 1-8%. `--target-depth` (default 256) thins by hashing the read ID,
-with the accept probability set from local depth on a 128 bp grid, so the decision is
-stable across runs and identical for both channels of a molecule. Drop rates fall to
-0.03-0.14%. The decision is taken *before* the call string is decoded, which is most
-of the per-record cost.
+Depth thinning (`--target-depth`, default 256) hashes the read ID and accepts with
+probability set from local depth on a 128 bp grid, so the decision is stable across runs
+and identical for both channels of a molecule. It is taken *before* the call string is
+decoded, which is most of the per-record cost.
+
+> **Superseded — see §9.** This section originally claimed thinning "is not optional",
+> on an early measurement that 512 lanes lose 98-99% of molecules without it. That
+> measurement does not reproduce: the real figure on S2 chr4 is **7.0%**, and at 4,096
+> lanes it is **zero**, for 3 MB more on disk. Thinning to 256 therefore *discards more
+> data than raising the lane cap would* (113,165 molecules kept against 143,478), and
+> the converted datasets in §7.2 are thinned for a reason that does not hold. The
+> numbers in §7.2 stand as a description of what was built; they are not the right
+> settings.
 
 ### 7.2 Converted output
 
@@ -671,6 +700,168 @@ in the raw mBEDs, because a pair starting more than `--slack` apart never meets 
 merge at all and is simply released unmatched, and because thinning removes reads
 first. The molecule's fate is the same; only the accounting route differs.
 
+## 8. Strand: ONT simplex reads carry calls on one strand per molecule
+
+*Added 2026-12-24, prompted by a code review of the §7 converter.* This is a property of
+the data that §§1-6 missed entirely, because the derived tracks are strand-collapsed.
+
+ONT simplex sequencing reads **one strand per molecule**, unlike PacBio CCS Fiber-seq.
+So a `+` molecule carries SMF calls on reference `C` (in `CG|GC`) and Pol II calls on
+reference `A`; a `-` molecule carries SMF on `G` and Pol II on `T`. Verified by looking
+up every call position against dm6 for 400 S2 chr4 reads per channel:
+
+| channel | all-`A` / all-`C` reads | all-`T` / all-`G` reads | mixed |
+|---|---|---|---|
+| Pol II | 194 | 206 | **0** |
+| SMF | 188 | 212 | **0** |
+
+Every read is 100% pure on one base; the split is ~50/50 and there are no ambiguous
+reads in the sample. This also explains §2's otherwise odd "1 Pol II call per 4.2 bp"
+in a 58% AT genome — single-strand `A`-only calling predicts ~1 per 3.4 bp before LLR
+filtering, where both strands would predict ~1 per 1.7 bp.
+
+Two independent confirmations inside the repo: `data_preparation/SMF-ONT/extract_mbed.py`
+already infers strand from the reference and shifts minus-strand events onto the cytosine
+anchor (skipping ambiguous reads), and `compute_masks_cg_gc` sets `C = dna == 1` for
+*both* the CG and GC masks, so `get_valid_mask` for `cg_gc` returns top-strand `C` only.
+
+### 8.1 What this breaks downstream
+
+1. **A loader using `cg_gc_accessibility` would silently drop ~half the SMF data.** Every
+   `-`-strand molecule's calls sit on `G` and would be masked to `-1`, while its `T`-strand
+   Pol II calls survive — so half the sampled reads would be blank in SMF.
+2. **Widening eligible sites is necessary but not sufficient.** Even with `{C, G}` and
+   `{A, T}`, no real molecule carries calls on both strands. Unmasking both at sampling
+   time generates molecules at **twice the training call density**, with `+` and `-`
+   sites co-occurring as they never do in the data. Sampling has to unmask one strand
+   per molecule (half `{C_in_CG_GC, A}`, half `{G_in_CG_GC, T}`).
+3. **Reverse complement is a plain flip here, and must not use the cytosine shift.**
+   Keeping raw genomic coordinates makes RC exact — flipping a `+` molecule's `(C, A)`
+   gives a valid `-` molecule's `(G, T)`, with no CpG/GpC shift and no lossy `CGC`/`GCG`
+   collapse. `reverse_complement_dna_and_smf` is built for the collapsed convention (its
+   docstring assumes "calls sit on top-strand cytosines") and is the wrong helper for this
+   layout. `FigwigSMFDataset` never reads `table["reverse"]` anyway; it takes
+   `reverse_complement` as an argument.
+
+So raw genomic coordinates are the *better* convention for this data, not a deficiency —
+the converter's README previously said the opposite and has been corrected. The remaining
+gap is that `reverse` is written `False` throughout when the strand is recoverable for
+free at conversion time. Recording it would also give a **pairing check independent of
+§7.3**: a genuine pair's two records must come from the same strand.
+
+## 9. Depth thinning was the wrong default, and what the hotspots are
+
+### 9.1 The lane budget is nearly free
+
+figwig packs molecules into lanes, needs at least as many lanes as the maximum depth, and
+drops molecules that find no free lane. Unthinned on S2 chr4:
+
+| max lanes | molecules kept | dropped | file |
+|---|---|---|---|
+| 512 | 133,429 | 7.00% | 41 MB |
+| 1,024 | 137,513 | 4.16% | 43 MB |
+| 2,048 | 141,363 | 1.47% | 44 MB |
+| 4,096 | **143,478** | **0.00%** | 44 MB |
+| *thinned to 256* | *113,165* | *0.03% past lanes* | *41 MB* |
+
+**Disk cost of extra lanes is negligible** — empty lanes compress away — so thinning to
+256 discards 30,313 molecules on chr4 that a higher cap would have kept for 3 MB. The
+binding cost of a high cap is *writer memory*, `BLOCK x n_lanes`, about 1 GB at 4,096
+lanes and ~16 GB at the 62,000 that fully lossless conversion of the deepest chromosome
+would need.
+
+Thinning does have one real virtue I under-stated at first: it changes *which* molecules
+are lost. Dropping past the lane cap discards whichever molecules arrive once lanes are
+full, which within a pileup tracks start coordinate; thinning discards a uniform random
+sample per locus. That argues for a high cap **plus** thinning as a backstop, not for
+thinning as the primary mechanism.
+
+Corrected retention figures for what is on disk now (the review's 27% compared
+genome-wide read totals against six-chromosome output):
+
+| dataset | median local depth (128 bp grid) | SMF records | written | kept |
+|---|---|---|---|---|
+| S2 DMSO | 145-299 | 15,900,049 | 12,136,486 | **76.3%** |
+| embryo R1 | 631-887 | — | 9,856,756 | ~30% (depth/target) |
+| embryo R2 | 261-371 | — | 10,481,116 | high; at target |
+
+S2's median local depth is at or below the 256 target, so its loss is concentrated above
+it; embryo R1 sits 2.5-3.5x above target, so it is thinned to ~30% almost everywhere.
+Because thinning ignores read length, embryo R1's 16 kb full-span depth falls from §2.2's
+**142x to ~40x**, pulling pooled 16 kb SMF from the 210x argued for in §5 to roughly 90x.
+That constrains a later long-window phase, not the current S2-only 2 kb prototype.
+
+Do **not** fix this with length-biased selection on S2: §4 measured HMM-marked S2 reads
+at 4,244 bp against 2,285 bp unmarked, so preferring long reads would inflate the apparent
+Pol II bound fraction. A length-filtered companion file is only safe for embryo, which has
+no Pol II channel to distort.
+
+### 9.2 The hotspots
+
+From per-site `called_sites` in the collapsed frequency track, against a genome median of
+~235x per site: 26,341 sites exceed 2,000x, forming **101 regions covering 0.47 Mb, 0.35%
+of the six-chromosome genome**, peaking at 2,000-44,357x (~190x over-representation).
+Mostly 4-7.5 kb wide, largest 27 kb.
+
+Duplicated 25-mers within each window, against mid-arm controls:
+
+| region | peak | dup 25-mers |
+|---|---|---|
+| chr2L:21,426,673 | 9,454x | **88.9%** |
+| chrX:23,213,741 | 14,213x | **55.5%** |
+| chr2R:6,346,969 | **44,357x** | 12.2% |
+| chrX:3,753,480 | 38,544x | 12.1% |
+| chr3L:20,476,986 | 21,314x | 5.0% |
+| 5 mid-arm controls | ~235x | 0-0.5% |
+
+Hotspots are strongly repeat-enriched against controls, and `chr2L:21.43 Mb` is a clear
+collapsed tandem array — that coordinate coincides with the reported position of the
+histone gene cluster (~100 tandem copies of a 5 kb unit), though no gene or repeat
+annotation is available on Seneca to confirm the identity. **But the two highest-coverage
+hotspots are not locally repetitive**, so collapsed tandem arrays do not explain them;
+the likely mechanism is *dispersed* repeat families whose copies mismap onto one
+assembled locus, which a within-window test cannot detect. Settling it needs genome-wide
+k-mer multiplicity.
+
+Discarding reads in hotspots is not quite free: **10 of 101 regions overlap a CAGE TSS
+window and 19 of 101 overlap an S2/OSC DHS** (median distance to the nearest TSS 8,150 bp).
+That is under 0.09% of the ~22,000 regulatory features, and in those places there are
+thousands of molecules where training needs tens — but it is not zero, and an earlier
+claim here that window selection "would never pick them" was wrong.
+
+### 9.3 Pol II-only reads: 4.3% of records, 2.0% of the signal
+
+`--keep-unmatched smf` discards reads the SMF mBED does not have. Read counts overstate
+what that costs, because those reads are short. On S2 chr4 (genome-wide pass queued as
+job 577849):
+
+| class | reads | % reads | A calls | methylated | % of meth | meth rate |
+|---|---|---|---|---|---|---|
+| paired | 142,872 | 95.69% | 97,620,245 | 1,893,817 | **97.95%** | 0.0194 |
+| rejected pairing | 58 | 0.04% | 10,095 | 245 | 0.01% | 0.0243 |
+| Pol II-only | 6,376 | **4.27%** | 1,835,360 | 39,311 | **2.03%** | 0.0214 |
+
+Mean length is **1,077 bp against 2,522 bp for paired reads**, which is the whole of the
+discrepancy. Their methylation rate (0.0214) is close to the paired set's (0.0194), so
+they are not a population enriched for or depleted of Pol II — dropping them costs ~2% of
+the signal roughly uniformly. Note methylated calls are a *proxy*: at a ~2% genome-wide
+rate most `m` calls are background, so this is "2% of the data in which footprints would
+be found", not 2% of footprints.
+
+Likely cause, which ties to the QC asymmetry already open below: the SMF mBED is
+`methFiltered_min_0.05_max_0.95` while the Pol II mBED is `methUnfiltered`, so a
+Pol II-only read is mostly a read the SMF filter excluded — and short reads are exactly
+those whose SMF methylation fraction most easily falls outside 0.05-0.95 by chance. On
+that reading these are reads whose SMF channel was judged unreliable, which is a better
+argument for dropping them than "they have no SMF channel". **Decision: ignore them.**
+
+### 9.4 Recommended settings
+
+`--target-depth 0` with `--max-lanes` high (4,096 keeps everything on chr4; the deepest
+chromosomes need more, pending measurement), leaving thinning available only as a
+hotspot backstop. This needs a reconversion, which should be combined with recording
+strand (§8) so it happens once.
+
 # Reproducing this
 
 All analysis scripts and the exact commands for §§1-6 are in
@@ -737,6 +928,16 @@ Two more from the §7 work:
 - **`--keep-unmatched smf` is silent.** A molecule whose pairing is rejected looks
   identical in the output to one the Pol II file never had. Only the `disjoint`
   counter in the metadata distinguishes them, so read it.
+- **`bedtools` is not installed on Seneca.** An intersect with `2>/dev/null` returned a
+  clean "0 of 101 hotspot regions overlap a TSS", which was `command not found` counted
+  as zero. A positive control — intersecting the two annotations with each other, which
+  must overlap — caught it; the true answers are 10 and 19 (§9.2). Third instance in this
+  project of a reassuring number coming from a check that could not fail, after the
+  `disjoint` counter reading 0 and the call-by-call verifier passing mispaired molecules.
+  **Give every "zero problems" result a positive control before believing it.**
+- **Read `data_preparation/SMF-ONT/` before touching ONT mBED data.** The §7 converter was
+  written without it, and it already contains strand inference from the reference
+  (`extract_mbed.py`) — the exact thing §8 turned out to need.
 
 # Related Notes
 
@@ -759,6 +960,18 @@ Two more from the §7 work:
 - **Regenerating the S2 HMM segment TSV.** Needed for the (B)-based evaluation.
   Ask Colm, or re-run `m6A_HMM_discrete_v11_fast_sharded.py` ourselves.
 - ~~**Which branch to build on.**~~ **Resolved:** `nd_chromsmf`, off `nd_condition`.
+- **Per-strand masks and one-strand-per-read sampling.** The concrete shape the §8
+  finding forces on any loader change: eligible sites widened to `{C, G}` and `{A, T}`,
+  a per-molecule strand so only its own sites are unmasked, and a plain-flip RC rather
+  than `reverse_complement_dna_and_smf`. This is the main unresolved design question.
+- **What the highest-coverage hotspots actually are.** The top two are not locally
+  repetitive (§9.2), so collapsed tandem arrays do not explain them. Genome-wide k-mer
+  multiplicity would settle whether dispersed repeat families are mismapping there. No
+  gene or repeat annotation for dm6 is available on Seneca.
+- **Lane budget for the deepest chromosomes.** 4,096 lanes is lossless on chr4; the
+  deepest need up to ~62,000, which costs ~16 GB of writer memory at the current
+  `BLOCK`. Pending measurement on S2 chrX as job 578541. Reducing `BLOCK` is the obvious
+  lever if a high cap is wanted everywhere.
 - **Encoding change needs sign-off.** `AssayType`, `get_valid_mask`, `SMFItem` and
   `CNNConfig.input_channels = 3` all assume one channel; `AGENTS.md` gates input/
   output encoding changes behind discussion.
@@ -771,11 +984,10 @@ Two more from the §7 work:
   and the question turned out not to matter — all three datasets together are 7.7 GB,
   which fits in home's headroom if `/scratch` is ever purged. Re-converting is ~2.7
   CPU-hours, so the `.fw` files are reproducible rather than precious.
-- **Whether to keep Pol II-only reads.** `--keep-unmatched smf` currently discards
-  them (6,376 on S2 chr4, 4.3% of Pol II records) while keeping SMF-only reads. The
-  asymmetry is deliberate — SMF is the base modality and the embryo data is SMF-only —
-  but under independent per-modality masking a Pol II-only molecule is still a valid
-  training item, so this is a modelling choice to revisit, not a settled one.
+- ~~**Whether to keep Pol II-only reads.**~~ **Resolved: ignore them.** They are 4.3% of
+  Pol II records but only 2.0% of methylated calls, because they average 1,077 bp against
+  2,522 bp, and their methylation rate matches the paired set's, so no distinct population
+  is lost (§9.3). Genome-wide confirmation queued as job 577849.
 - **Whether the pairing disagreement in §7.3 is worth raising with Colm.** 0.26% is
   small enough to discard, but it may indicate the two pipelines differ in more than
   trimming — and if the DiMeLo alignments are the weaker set, that bears on the
