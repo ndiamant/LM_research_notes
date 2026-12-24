@@ -1,5 +1,5 @@
 ---
-title: "Drosophila SMF + RNA Pol-II joint modeling: Colm Doyle's mBED data assessed on dm6 (SMF excellent at ~700x; the 2-3 hr embryo Pol II channel has no promoter signal — 1.21x bulk TSS, 703/12,635 TSSs, HMM tracts at 1.04x chance vs 1.76x for an H3K4me3 control — while S2 DMSO gives 2.52x, 3,756/12,603 TSSs and 11.3% HMM-marked molecules, so prototype on S2; proposed split train chr2L+chr3R+chrX+chr4 / val chr2R / test chr3L; two-channel figwig converter built on nd_chromsmf and all three datasets converted, which revealed the two channels are aligned independently and disagree on placement for 0.26% of shared reads; then, on review, that ONT simplex reads carry calls on one strand per molecule — + on C/A, - on G/T, 0 mixed of 40,000 — so the cg_gc mask would silently drop half the SMF data, resolved by storing a true reverse flag and canonicalising to + in the loader since the two strands' methylation rates agree to 1-2%; --target-depth 256 thinning was the wrong default and so is switching thinning off, settled at 2048 with 4,096 lanes, keeping 99.1% of chr4 records; and read IDs are not unique within an mBED, 6,262 duplicated genome-wide but none on chr4, which was silently dropping molecules)"
+title: "Drosophila SMF + RNA Pol-II joint modeling: Colm Doyle's mBED data assessed on dm6 (SMF excellent at ~700x; the 2-3 hr embryo Pol II channel has no promoter signal — 1.21x bulk TSS, 703/12,635 TSSs, HMM tracts at 1.04x chance vs 1.76x for an H3K4me3 control — while S2 DMSO gives 2.52x, 3,756/12,603 TSSs and 11.3% HMM-marked molecules, so prototype on S2; proposed split train chr2L+chr3R+chrX+chr4 / val chr2R / test chr3L; two-channel figwig converter built on nd_chromsmf and all three datasets converted, which revealed the two channels are aligned independently and disagree on placement for 0.26% of shared reads; then, on review, that ONT simplex reads carry calls on one strand per molecule — + on C/A, - on G/T, 0 mixed of 40,000 — so the cg_gc mask would silently drop half the SMF data, resolved by storing a true reverse flag and canonicalising to + in the loader since the two strands' methylation rates agree to 1-2%; --target-depth 256 thinning was the wrong default and so is switching thinning off, settled at 2048 with 4,096 lanes; and read IDs are not unique within an mBED, 6,262 duplicated genome-wide but none on chr4, which was silently dropping molecules; the reconversion is now done and verified on all 18 chromosome-dataset pairs — 61.2 M molecules and 23.4 billion calls in 13.1 GB against v1's 32.5 M and 14.7 billion, S2 retention 76.3% -> 95.8% and embryo R1 ~30% -> ~99.9%, which roughly doubles pooled SMF calls and retires the long-range concern; strand disagreement between the channels now rejects the pairing, 388 of 15.2 M S2 molecules, half of them with identical spans in both channels)"
 date: 2026-12-23
 project: smfnet
 agent: Claude Opus 5 (Claude Code)
@@ -81,6 +81,18 @@ duplicate read IDs within one mBED were dropping molecules on five of six chromo
 now proven unrepresentative three times** — on the pairing threshold, the hotspot rate and
 the duplicate IDs — so nothing here is believed until chrX agrees.
 
+**Update 2026-12-24 (fourth pass). The reconversion is done and measured** — all three
+datasets, 18 chromosomes, every one round-trip verified: **61.2 M molecules and 23.4
+billion calls in 13.1 GB**, against v1's 32.5 M and 14.7 billion (§9.5). Embryo R1 gains
+**3.21x** because it was the replicate v1 thinning hurt worst, which retires the long-range
+concern §9.1 raised: pooled SMF calls roughly double and §5's 16 kb argument is back on its
+original footing. Strand splits 49.97-50.22% on every chromosome and `strand unknown` is
+**0** across all 23.4 billion calls. One rule changed as a result: **strand disagreement
+between the two channels now rejects the pairing** (§8.2), decided on the full six-chromosome
+count rather than chr4's — it costs 388 molecules' Pol II channels of 15.2 M, and on chrX
+50 of the 99 cases had *identical* spans in both channels, so no span-based check could
+have caught them.
+
 ![Pol II and SMF signal at CAGE TSSs, embryo vs S2](drosophila-pol2-smf-joint-modeling-data-assessment/pol2_signal.png)
 
 *Pol II is 2.52x enriched at TSSs in S2 cells but only 1.21x in the 2-3 hr embryo,
@@ -148,10 +160,18 @@ while SMF accessibility is strong in both; per-TSS, 29.8% of S2 promoters exceed
 - **Discarding Pol II reads with no SMF partner costs 2.8% of the Pol II methylated
   calls** while dropping 5.0% of the records, because those reads are half the length of
   paired ones. Confirmed on all six chromosomes. **Decision: ignore them.** §9.3.
-- **Converted data exists:** branch `nd_chromsmf`, `value = smf + 3 * pol2` per base,
-  32.5 M molecules / 14.7 billion calls / 7.7 GB under `/scratch/diamant/chromsmf/`, all
-  round-trip verified. §7. That is the **v1** build (512 lanes, thinned to 256x, no
-  strand); the v2 build at the §8.2 / §9.4 settings is queued and v1 stays as fallback.
+- **Converted data exists and is current:** branch `nd_chromsmf`, `value = smf + 3 * pol2`
+  per base, **61.2 M molecules / 23.4 billion calls / 13.1 GB** under
+  `/scratch/diamant/chromsmf/`, 18 of 18 chromosomes round-trip verified. Use
+  `v3_S2_DMSO` + `v2_embryo_R1` + `v2_embryo_R2`. §7, §9.5. The v1 build (512 lanes,
+  thinned to 256x, no strand, 32.5 M molecules) is superseded but kept on disk.
+- **Retention rose from 76.3% to 95.8% on S2 and from ~30% to ~99.9% on embryo R1**, which
+  roughly doubles pooled SMF calls (7.29 G -> 14.25 G) and retires the long-range concern
+  in §9.1. The gain tracks `target / median_depth` to within 2 points on both embryo
+  replicates. §9.5.
+- **Strand disagreement between the channels now rejects the pairing** — 388 of 15.2 M S2
+  molecules (0.0025%), and on chrX 50 of 99 such pairs had *identical* spans in both
+  channels, so `spans_overlap` could never have caught them. §8.2.
 
 # Details
 
@@ -859,9 +879,40 @@ collapsed top-strand convention and is the wrong tool for this layout.
 
 Recording strand also buys a **pairing check independent of §7.3**: a genuine pair's two
 records must come from the same strand, and that test shares no assumption with span
-overlap. On chr4 it fires on **3 molecules of 142,230 (0.002%)**. Whether to promote it
-from a counter to a rejection rule is deliberately left until the six-chromosome counts
-are in — "the rule is sound and 3 is a tiny number" is the same reasoning that produced
+overlap.
+
+**Decision (2026-12-24): strand disagreement rejects the pairing**, discarding the Pol II
+placement and keeping the SMF record, exactly as a disjoint pair is handled. Measured over
+the complete S2 set:
+
+| chrom | mismatches | per 100,000 molecules |
+|---|---|---|
+| chr2L | 53 | 1.72 |
+| chr2R | 81 | 2.54 |
+| chr3L | 87 | 2.69 |
+| chr3R | 65 | 1.66 |
+| chr4 | 3 | 2.11 |
+| chrX | 99 | **5.93** |
+| **all** | **388** | **2.55** (0.00255%) |
+
+Three things decided it. The rule is **sound a priori** — a molecule is sequenced on one
+strand, so a pair whose records disagree is either a bad alignment or two reads sharing an
+ID, and neither should be merged. It is **nearly free**: 388 of 15,233,174 molecules lose
+their Pol II channel, 298,827 Pol II calls of 9.17 billion (0.0033%), with the molecule
+count and the SMF channel unchanged. And it is **genuinely independent of span overlap**,
+which is the part that needed measuring rather than asserting: the check only ever sees
+pairs that already passed `spans_overlap`, and on chrX only 49 of the 99 mismatched pairs
+had differing spans at all — **the other 50 had identical start and end coordinates in
+both channels** and came from opposite strands, so no span-based test, however tight,
+could have found them.
+
+chrX's rate is 2.2-3.6x every autosome's, mirroring its position as worst chromosome for
+pairing disagreement (§7.3), retention and lane pressure (§9.5). chr4's figure rests on 3
+events and is statistically compatible with almost anything; it is in the table for
+completeness, not as evidence.
+
+This was deliberately held as a counter until all six chromosomes reported, because "the
+rule is sound and 3 is a tiny number" from chr4 alone is the same reasoning that produced
 bug 3 in §7.5.
 
 None of the loader half is implemented. `AGENTS.md` gates input/output encoding changes
@@ -908,6 +959,12 @@ it; embryo R1 sits 2.5-3.5x above target, so it is thinned to ~30% almost everyw
 Because thinning ignores read length, embryo R1's 16 kb full-span depth falls from §2.2's
 **142x to ~40x**, pulling pooled 16 kb SMF from the 210x argued for in §5 to roughly 90x.
 That constrains a later long-window phase, not the current S2-only 2 kb prototype.
+
+> **Superseded for the current build.** Everything in this subsection describes the v1
+> files at `--target-depth 256`. At the adopted 2,048 (§9.4) embryo R1 retains ~99.9%
+> rather than ~30%, so the 142x -> 40x collapse and the 210x -> 90x pooling loss **do not
+> apply**; see §9.5 for the measured retention. The subsection is kept because the lane
+> sweep and the arrival-order-bias argument are what chose the setting.
 
 Do **not** fix this with length-biased selection on S2: §4 measured HMM-marked S2 reads
 at 4,244 bp against 2,285 bp unmarked, so preferring long reads would inflate the apparent
@@ -1002,15 +1059,61 @@ that was reshaping the majority of the data. And 4,096 lanes is both lossless on
 (§9.1) and comfortably inside the writer's `int16` lane column (32,767) at ~1 GB of block
 buffer.
 
-Validated on S2 chr4: **142,230 molecules written, 99.1% of the 143,478 SMF records**,
-against 78.9% under the old default. 3,096 lanes used, **0 dropped past the cap**, 18.9 M
-SMF and 97.1 M Pol II calls, 61 s. Strand: 71,068 minus (50.0%), **0 unknown**, 3
-mismatches between the channels (0.002%).
+### 9.5 The reconversion, measured on all eighteen chromosome-dataset pairs
 
-The six-chromosome reconversion at these settings is **queued but not finished** (jobs
-580710 / 580711 / 580712, see *Reproducing this*); chr4 is so far the only chromosome
-measured, which this project has three times now shown is not enough. The v1 output
-stays on disk as a fallback until it is.
+*Added 2026-12-24.* All three datasets have been reconverted at these settings and every
+chromosome round-trip verifies. S2, per chromosome:
+
+| chrom | molecules | retained of SMF records | dropped past 4,096 lanes | minus-strand | lanes used |
+|---|---|---|---|---|---|
+| chr2L | 3,083,163 | 98.77% | 0.012% | 50.05% | 4,096 |
+| chr2R | 3,188,141 | 92.83% | 0.075% | 49.99% | 4,096 |
+| chr3L | 3,238,120 | 98.24% | 0.101% | 50.05% | 4,096 |
+| chr3R | 3,912,063 | 97.68% | 0.009% | 50.02% | 4,096 |
+| chr4 | 142,230 | 99.13% | 0% | 49.97% | 3,096 |
+| chrX | 1,669,457 | **87.89%** | **0.308%** | 50.22% | 4,096 |
+| **all** | **15,233,174** | **95.81%** | 0.076% | 50.05% | — |
+
+And across datasets, against the v1 build:
+
+| dataset | median local depth | v1 molecules | v2/v3 molecules | gain | SMF calls | size |
+|---|---|---|---|---|---|---|
+| S2 DMSO | 145-299 | 12,136,486 | 15,233,174 | 1.26x | 2.76 G | 5.6 GB |
+| embryo R1 | 631-887 | 9,856,756 | **31,625,036** | **3.21x** | 8.08 G | 5.2 GB |
+| embryo R2 | 261-371 | 10,481,116 | 14,320,968 | 1.37x | 3.41 G | 2.3 GB |
+| **all** | — | **32,474,358** | **61,179,178** | **1.88x** | **14.25 G** | **13.1 GB** |
+
+**23.4 billion calls against v1's 14.7 billion, for 13.1 GB against 8.0 GB.** Four things
+in this worth keeping:
+
+1. **The gain tracks median depth, exactly as the thinning model predicts.** Expected v1
+   retention is `target / median_depth` once the median exceeds the target: embryo R1
+   gives 256/849 = 30.2% against 30.0% measured, embryo R2 gives 256/353 = 72.5% against
+   70.8%. Embryo R2's v2 run has **0 skipped and 0 dropped**, so it is exactly lossless
+   and its molecule count is the true record total — which is what makes that
+   back-calculation a check rather than a circularity.
+2. **This retires the §9.1 degradation.** Embryo R1 now retains ~99.9% rather than ~30%,
+   so the 16 kb full-span depth collapse described there (142x to ~40x, pooling 210x to
+   ~90x) **does not apply to this build**. Pooled SMF calls roughly double, 7.29 G to
+   14.25 G. Note this is a retention measurement, not a re-measurement of depth by window
+   width — §2.2's figures came from `read_stats` passes, not from converted files.
+3. **4,096 lanes is the right cap.** Embryo R1 chrX peaks at **61,920x** local depth, the
+   deepest point in the dataset and the source of the ~62,000-lane lossless figure; at
+   target 2,048 it converts in 4,096 lanes losing 0.10%. Worst case anywhere is S2 chrX
+   at 0.308%.
+4. **Strand splits 49.97-50.22% on every chromosome** of 15.2 M molecules, and
+   `strand unknown` is **0** across all 23.4 billion calls in both datasets. Inference has
+   never once failed or abstained on real data.
+
+chrX is the worst chromosome on retention (87.89%), lane pressure (0.308%) and strand
+mismatch (§8.2) alike. Its median depth is the lowest of the six at 145x while its peak is
+41,241x, so an unusually large share of its reads sit inside hotspots, which is exactly
+where thinning acts.
+
+A caution for anyone comparing numbers: **S2 exists in two builds at these settings.** v2
+(job 580710) predates the strand-rejection rule of §8.2; v3 (job 582306) applies it, and
+is the one to use. They differ only in 388 molecules' Pol II channels and 298,827 Pol II
+calls (0.0033%) — identical molecule count, identical SMF channel.
 
 # Reproducing this
 
@@ -1051,6 +1154,37 @@ against `htc-el10`'s 598 when these were submitted, which is worth checking with
 `squeue -p <partition> -h -t pending | wc -l` before choosing. Because the sbatch
 invokes the `.py` at execution time rather than copying it, a pending array task picks
 up code edits made after submission — convenient here, a trap if not intended.
+
+S2 was then converted once more as job **582306** -> `v3_S2_DMSO`, after the §8.2
+strand-rejection rule landed. That is the build to use for S2; embryo is unaffected,
+because the rule needs two channels. Submitting one dataset looks like:
+
+```bash
+S2=/g/krebs/cdoyle/DrosEmbryo_SMF_analysis/SMF_ONT/20260319_S2_cells_chrSMF_RNAPII_2SP_DMSO_R1_R2_merge
+OUT=/scratch/diamant/chromsmf/v3_S2_DMSO; mkdir -p "$OUT/logs"
+TARGET_DEPTH=2048 MAX_LANES=4096 \
+SMF=$S2/DE_SMF/mBED/S2_cells_RNAPII_2SP_DMSO_Cs_merged_methcalls_llr_2.0_mot_CG-GC_methFiltered_min_0.05_max_0.95.bed.gz \
+POL2=$S2/dimelo/mBED/dimelo_S2_cells_DMSO_R1_R2_merge_methcalls_llr_2.0_mot_A_methUnfiltered.bed.gz \
+FASTA=/g/krebs/boulanger/DB/Genome_indexes/dm6.fa.fai OUT="$OUT" \
+  sbatch -p htc-el10 -A krebs --mem=24G --time=1:00:00 -o "$OUT/logs/%A_%a.log" \
+         chromsmf_to_figwig.sbatch
+```
+
+Copy the embryo mBED paths out of a previous run's log rather than retyping them: R1's
+sits under an extra `mBED_methcalls/` level that the derived tracks beside it do not have,
+and R2's has neither that level nor R1's `add_sequencing/merged`.
+
+Resource notes at these settings, measured: peak RSS **16.5 GB** on S2 chr2R and 12.0 GB on
+chr2L against a 24 GB request, so 24 GB is right and trimming it risks an OOM on chr3R.
+Each chromosome takes 40 s (chr4) to 16 min (chr3R); the whole 18-task set is ~2.6
+CPU-hours. Wall-clock is dominated by queue wait, and a **1-hour** `--time` gets backfilled
+far better than 4 hours for a 19-minute job — three arrays sat 30 minutes at `--time=4:00:00`
+and six tasks started within minutes of `scontrol update jobid=<id> TimeLimit=01:00:00`.
+
+The per-chromosome tables in §9.5 come from a small log parser kept with the session
+scratch, which reads the settings header, the `wrote` line's counters, and the verifier's
+verdict, and refuses to call a chromosome good unless both `OK: every sampled call
+round-trips` and `DONE` are present.
 
 Two Seneca-specific gotchas for the batch path: a batch script is not a login shell,
 so `~/.local/bin` must be put on `PATH` explicitly for `pixi`; and `NUMBA_CACHE_DIR`
@@ -1153,12 +1287,11 @@ Two more from the §7 work:
   an `a` target rule for the Pol II channel, per-molecule RC in `FigwigSMFDataset` (a
   plain flip, *not* `reverse_complement_dna_and_smf`), and strand-aware region selection
   in `figwig_windows.py`. **Not started — gated on sign-off per `AGENTS.md`.**
-- **Whether strand disagreement should reject a pairing.** A genuine pair's two records
-  must come from the same strand, and that test shares no assumption with §7.3's span
-  overlap, which makes it the only genuinely independent pairing check available. It
-  fires on 3 of 142,230 chr4 molecules (0.002%). Deliberately left as a counter until all
-  six chromosomes report, because "sound rule, tiny number, chr4 only" is precisely the
-  reasoning that produced bug 3 in §7.5.
+- ~~**Whether strand disagreement should reject a pairing.**~~ **Resolved: yes** (§8.2),
+  on the full six-chromosome count — 388 of 15.2 M S2 molecules (0.0025%), and the check
+  is measurably independent of span overlap rather than merely argued to be, since 50 of
+  chrX's 99 cases had identical spans in both channels. S2 was reconverted for it as
+  `v3_S2_DMSO` (job 582306).
 - **What the highest-coverage hotspots actually are.** The top two are not locally
   repetitive (§9.2), so collapsed tandem arrays do not explain them. Genome-wide k-mer
   multiplicity would settle whether dispersed repeat families are mismapping there. No
@@ -1193,12 +1326,13 @@ Two more from the §7 work:
   0.368%) hints at repeat content driving it. The §7.4 duplicate read IDs belong in the
   same conversation: ~0.04% of reads are aligned twice within one file, which is a
   property of his alignment step rather than of anything downstream.
-- **v2 reconversion results.** Jobs 580710-2 were still queued when this pass was
-  written, so every v2 number here is chr4-only. What they will settle: per-chromosome
-  retention at `--target-depth 2048`, whether 4,096 lanes binds anywhere, the
-  genome-wide `strand unknown` and `strand mismatch` counts (the latter decides the
-  question above), and whether the whole set still round-trip verifies. Until then the
-  v1 files under `/scratch/diamant/chromsmf/{S2_DMSO,embryo_*}` are what exists.
+- ~~**v2 reconversion results.**~~ **Resolved:** all 18 chromosome-dataset pairs converted
+  and verified, §9.5. 61.2 M molecules, 23.4 billion calls, 13.1 GB.
+- **Re-measuring depth by training-window width on the converted files.** §2.2's 715x /
+  378x / 142x and §5's pooled 1,233x / 210x come from `read_stats` passes over the raw
+  mBEDs, not from the `.fw` files. §9.5 establishes retention (~99.9% for embryo R1), which
+  implies those figures survive thinning, but implies is not measures. `figwig_windows.py`
+  reads only `start`/`end` from the molecule tables and would answer it directly.
 - Whether the `chrUn_*` scaffolds and chr4 are worth keeping at all.
 - For the asymmetric plan: does a sample/cell-type condition token suffice to
   keep the two accessibility landscapes separate, or does the Pol II channel
