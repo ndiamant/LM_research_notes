@@ -1,5 +1,5 @@
 ---
-title: "Drosophila SMF + RNA Pol-II joint modeling: Colm Doyle's mBED data assessed on dm6 (SMF excellent at ~700x; the 2-3 hr embryo Pol II channel has no promoter signal — 1.21x bulk TSS, 703/12,635 TSSs, HMM tracts at 1.04x chance vs 1.76x for an H3K4me3 control — while S2 DMSO gives 2.52x, 3,756/12,603 TSSs and 11.3% HMM-marked molecules, so prototype on S2; proposed split train chr2L+chr3R+chrX+chr4 / val chr2R / test chr3L; two-channel figwig converter built on nd_chromsmf and all three datasets converted, which revealed the two channels are aligned independently and disagree on placement for 0.26% of shared reads; then, on review, that ONT simplex reads carry calls on one strand per molecule — + on C/A, - on G/T, 0 mixed of 800 — so the cg_gc mask would silently drop half the SMF data and sampling must unmask one strand per read, and that --target-depth 256 thinning was the wrong default since 4,096 lanes is lossless for 3 MB more)"
+title: "Drosophila SMF + RNA Pol-II joint modeling: Colm Doyle's mBED data assessed on dm6 (SMF excellent at ~700x; the 2-3 hr embryo Pol II channel has no promoter signal — 1.21x bulk TSS, 703/12,635 TSSs, HMM tracts at 1.04x chance vs 1.76x for an H3K4me3 control — while S2 DMSO gives 2.52x, 3,756/12,603 TSSs and 11.3% HMM-marked molecules, so prototype on S2; proposed split train chr2L+chr3R+chrX+chr4 / val chr2R / test chr3L; two-channel figwig converter built on nd_chromsmf and all three datasets converted, which revealed the two channels are aligned independently and disagree on placement for 0.26% of shared reads; then, on review, that ONT simplex reads carry calls on one strand per molecule — + on C/A, - on G/T, 0 mixed of 40,000 — so the cg_gc mask would silently drop half the SMF data, resolved by storing a true reverse flag and canonicalising to + in the loader since the two strands' methylation rates agree to 1-2%; --target-depth 256 thinning was the wrong default and so is switching thinning off, settled at 2048 with 4,096 lanes, keeping 99.1% of chr4 records; and read IDs are not unique within an mBED, 6,262 duplicated genome-wide but none on chr4, which was silently dropping molecules)"
 date: 2026-12-23
 project: smfnet
 agent: Claude Opus 5 (Claude Code)
@@ -64,12 +64,22 @@ about the converted data need revising before it is trained on, both in *Details
 ONT simplex reads carry calls on **one strand per molecule** — `+` molecules on `C`/`A`,
 `-` molecules on `G`/`T` — which the strand-collapsed derived tracks of §§1-6 hid
 completely. A loader using the existing `cg_gc` eligible-site mask would silently drop
-about half the SMF data, and sampling must unmask one strand per molecule or it doubles
-the call density. Separately, the `--target-depth 256` thinning used for the §7.2 files
-**was the wrong default**: extra lanes are nearly free on disk, unthinned S2 chr4 is
+about half the SMF data. Separately, the `--target-depth 256` thinning used for the §7.2
+files **was the wrong default**: extra lanes are nearly free on disk, unthinned S2 chr4 is
 lossless at 4,096 lanes, and thinning therefore discarded more molecules than simply
-raising the cap would have. Both point to one reconversion that records strand and stops
-thinning.
+raising the cap would have. Both point to one reconversion.
+
+**Update 2026-12-24 (third pass).** Both are settled and the reconversion is running.
+Strand is **recorded** per molecule, inferred from dm6 at every call position, and the
+two strands turn out to measure the same thing to within 1-2%, so the loader can
+canonicalise everything to `+` orientation for free — *Details* §8.2 (Option A). Thinning
+is **retained but defanged**, `--target-depth 2048 --max-lanes 4096`, which is inactive
+outside the 0.35% of the genome that is coverage hotspots and keeps 99.1% of chr4's
+records against 78.9% before (§9.4). Two further silent-failure paths closed on the way:
+duplicate read IDs within one mBED were dropping molecules on five of six chromosomes
+(§7.4), and molecules of undetermined strand were being written as `+` (§7.5). **chr4 has
+now proven unrepresentative three times** — on the pairing threshold, the hotspot rate and
+the duplicate IDs — so nothing here is believed until chrX agrees.
 
 ![Pol II and SMF signal at CAGE TSSs, embryo vs S2](drosophila-pol2-smf-joint-modeling-data-assessment/pol2_signal.png)
 
@@ -115,20 +125,33 @@ while SMF accessibility is strong in both; per-TSS, 29.8% of S2 promoters exceed
 - Proposed split: **train chr2L + chr3R + chrX + chr4, val chr2R, test chr3L**;
   drop chrY, chrM and all `chrUn_*`.
 - **ONT simplex reads carry calls on one strand per molecule** (`+` -> SMF on `C`,
-  Pol II on `A`; `-` -> `G` and `T`), verified at 400 reads per channel with zero mixed
-  reads. `get_valid_mask` for `cg_gc` returns top-strand `C` only, so a loader using it
-  loses ~half the SMF data silently; and since no molecule has both strands, sampling
-  must unmask one strand per read or it doubles the call density. §8.
-- **Thinning to 256x was the wrong default.** Extra lanes are nearly free on disk
-  (41 -> 44 MB for 8x), and unthinned S2 chr4 is lossless at 4,096 lanes, so thinning
-  discarded more than a higher cap would. Reconvert with `--target-depth 0`. §9.
+  Pol II on `A`; `-` -> `G` and `T`), verified at 20,000 reads per channel with **zero
+  mixed and zero undeterminable** reads, split ~50/50. `get_valid_mask` for `cg_gc`
+  returns top-strand `C` only, so a loader using it loses ~half the SMF data silently.
+  §8.
+- **The two strands measure the same thing** — per-read methylation 0.0194 (`+`) vs
+  0.0191 (`-`) for Pol II, 0.3449 vs 0.3438 for SMF — so canonicalising every molecule
+  to `+` orientation in the loader costs nothing. **Decision: store raw coordinates plus
+  a true `reverse` flag; canonicalise at sampling time (Option A).** §8.2.
+- **Thinning to 256x was the wrong default**, but turning thinning *off* is also wrong:
+  the lane cap then decides what is lost, arrival-order-biased. **Adopted
+  `--target-depth 2048 --max-lanes 4096`**, which is inactive outside the hotspots
+  (1.5-3.2% of reads, 0.2-0.4% of sites) and keeps 99.1% of chr4's records against
+  78.9% before. §9.4.
+- **Read IDs are not unique within an mBED:** 6,262 duplicated across the six S2 SMF
+  files at a uniform ~0.04% — and **none on chr4**, the chromosome an earlier version
+  generalised the opposite claim from. The merge was silently dropping them. §7.4.
 - **The two channels are aligned independently.** For 0.26% of shared read IDs
   (41,536 of 15.8 M) the SMF and DiMeLo mBEDs place the molecule at genuinely
   different loci; those pairings must be rejected, not merged over their union. Rates
   vary 9x across chromosomes (chr4 0.041%, chrX 0.368%). §7.3.
+- **Discarding Pol II reads with no SMF partner costs 2.8% of the Pol II methylated
+  calls** while dropping 5.0% of the records, because those reads are half the length of
+  paired ones. Confirmed on all six chromosomes. **Decision: ignore them.** §9.3.
 - **Converted data exists:** branch `nd_chromsmf`, `value = smf + 3 * pol2` per base,
-  512 lanes after hash-based depth thinning to 256x, 32.5 M molecules / 14.7 billion
-  calls / 7.7 GB under `/scratch/diamant/chromsmf/`, all round-trip verified. §7.
+  32.5 M molecules / 14.7 billion calls / 7.7 GB under `/scratch/diamant/chromsmf/`, all
+  round-trip verified. §7. That is the **v1** build (512 lanes, thinned to 256x, no
+  strand); the v2 build at the §8.2 / §9.4 settings is queued and v1 stays as fallback.
 
 # Details
 
@@ -633,13 +656,17 @@ under `/scratch/diamant/chromsmf/`:
 32.5 M molecules and 14.7 billion calls in 7.7 GB, which is small enough that the
 `/scratch`-vs-home question is moot.
 
+**These are the v1 files** — 512 lanes, thinned to 256x, `reverse` written `False`
+throughout — superseded as a training input by §8.2 and §9.4 but kept on disk as a
+fallback and for diffing against the v2 build. They are reproducible in ~2.7 CPU-hours,
+so nothing here is precious.
+
 ### 7.3 The two channels are aligned separately, and 0.26% disagree about where the read is
 
 **This is a property of the supplied data, not of the converter, and it was not
 visible from the derived tracks used for §§1-6.** The SMF and DiMeLo calls are
 basecalled and aligned independently, so a read ID present in both mBEDs is not
-always at the same locus in both. Read IDs are unique within each file (checked on
-chr4 for both), so these are genuinely two alignments of one read disagreeing.
+always at the same locus in both.
 
 The metric is **reciprocal overlap as a fraction of the shorter span**: for spans
 `[s1,e1)` and `[s2,e2)`, `overlap = min(e1,e2) - max(s1,s2)` over
@@ -671,7 +698,41 @@ tail, not an empty gap: 456 pairs genome-wide lie between 0.5 and 0.99, so
 in the sparse region. And **chr4 is not representative** — it is the best-behaved
 chromosome by 4-9x, with nothing below 0.99 except the fully disjoint.
 
-### 7.4 Three bugs, and why the obvious checks missed them
+The 0.5 threshold does, however, earn its place almost everywhere: `check_pairing.py`
+reports that the overlapping group reaches below `--min-overlap` on **five of the six
+chromosomes**, chr4 again the sole exception. It was adopted on chrX evidence alone and
+I expected it might be over-fitted to that chromosome; chrX was simply where it was
+first noticed.
+
+### 7.4 Read IDs are not unique within an mBED
+
+*Added 2026-12-24.* A paired record is usually one read in two places, but not always:
+the same read ID can appear **twice in the same file**, as two alignments of one read.
+Genome-wide, the S2 SMF mBEDs carry **6,262** duplicated IDs:
+
+| chrom | duplicated SMF read IDs | rate |
+|---|---|---|
+| chr2L | 1,284 | 0.041% |
+| chr2R | 1,422 | 0.041% |
+| chr3L | 1,332 | 0.040% |
+| chr3R | 1,658 | 0.041% |
+| chr4 | **0** | **0%** |
+| chrX | 566 | 0.030% |
+
+The rate is strikingly uniform at ~0.04% — and **chr4 has none at all**, which is why an
+earlier version of §7.3 claimed read IDs were unique and inferred from that claim that
+every disagreeing pair was one read placed twice. Some fraction of the 41,154 "no
+overlap" rows is instead duplicate alignments; the converter does not distinguish the
+two cases, and neither does the table above it.
+
+This mattered because the merge buffers unmatched records keyed by read ID, so a second
+record with the same ID **overwrote the first and dropped it silently** — never yielded,
+never counted. Fixed; the displaced record is now released as unmatched and reported as
+`duplicate read IDs`. The loss was ~6,000 molecules of 15.8 M, so the practical cost was
+negligible, but it was a silent path on five of six chromosomes and chr4 is the one place
+it could not have been caught.
+
+### 7.5 Five bugs, and why the obvious checks missed them
 
 Worth recording, because each hid from a check that looked sufficient:
 
@@ -685,6 +746,14 @@ Worth recording, because each hid from a check that looked sufficient:
 2. **Pairing by read ID alone**, fixed by the overlap test in §7.3.
 3. **A bare overlap test**, generalised from chr4 before the other five chromosomes
    were measured. Corrected to the 0.5 threshold.
+4. **Duplicate read IDs overwriting each other in the merge buffer** (§7.4), silent on
+   five of six chromosomes.
+5. **Molecules of undetermined strand written as `+`.** Once strand is recorded (§8),
+   writing `reverse = False` for a molecule whose strand could not be inferred is the
+   *dangerous* default under Option A: it hands a possible `G`/`T` molecule to the `+`
+   pool, where the loader's eligible-site mask blanks its calls. Those molecules are
+   now dropped and counted (`strand unknown`). Zero of them on chr4, but the cost of
+   being wrong is silent data loss rather than a crash, so the safe branch is cheap.
 
 The call-by-call verifier **cannot** catch any of these: it clips each mBED record to
 the molecule's window, so two records at unrelated loci both land inside their union
@@ -716,7 +785,23 @@ up every call position against dm6 for 400 S2 chr4 reads per channel:
 | SMF | 188 | 212 | **0** |
 
 Every read is 100% pure on one base; the split is ~50/50 and there are no ambiguous
-reads in the sample. This also explains §2's otherwise odd "1 Pol II call per 4.2 bp"
+reads in the sample. Repeated at **20,000 reads per channel**, the result holds exactly:
+**0 mixed reads and 0 reads with no strand-diagnostic base**, splitting 10,080/9,920
+(Pol II) and 10,050/9,950 (SMF). Strand is therefore recoverable for every molecule in
+practice, not merely for most.
+
+Crucially, **the two strands measure the same thing**:
+
+| channel | `+` reads | `-` reads | `+` meth rate | `-` meth rate |
+|---|---|---|---|---|
+| Pol II | 10,080 | 9,920 | 0.0194 | 0.0191 |
+| SMF | 10,050 | 9,950 | 0.3449 | 0.3438 |
+
+A 1-2% difference on rates that differ 18x between channels. There is no strand-specific
+bias to preserve, so **canonicalising every molecule to one orientation loses nothing** —
+which is what makes Option A below cheap rather than a compromise.
+
+This also explains §2's otherwise odd "1 Pol II call per 4.2 bp"
 in a 58% AT genome — single-strand `A`-only calling predicts ~1 per 3.4 bp before LLR
 filtering, where both strands would predict ~1 per 1.7 bp.
 
@@ -744,12 +829,45 @@ anchor (skipping ambiguous reads), and `compute_masks_cg_gc` sets `C = dna == 1`
    `reverse_complement` as an argument.
 
 So raw genomic coordinates are the *better* convention for this data, not a deficiency —
-the converter's README previously said the opposite and has been corrected. The remaining
-gap is that `reverse` is written `False` throughout when the strand is recoverable for
-free at conversion time. Recording it would also give a **pairing check independent of
-§7.3**: a genuine pair's two records must come from the same strand.
+the converter's README previously said the opposite and has been corrected.
 
-## 9. Depth thinning was the wrong default, and what the hotspots are
+### 8.2 The decision: store raw, canonicalise in the loader (Option A)
+
+The two halves of this are separable, and separating them is the whole of the answer.
+
+**Storage keeps the truth.** The converter writes raw genomic coordinates and the real
+`reverse` flag, inferred per molecule by looking every call position up against dm6
+(not a sample of them — an early version checked only the first eight calls, which is
+exactly the shortcut that would miss a chimeric record). Mixed-strand records would be
+rejected; none exist. Both channels' strands are inferred independently and compared.
+
+**The loader canonicalises.** At sampling time every molecule is presented in `+`
+orientation — a `-` molecule and its window are reverse-complemented on the way out —
+so the model only ever sees SMF on `C`-in-`CG|GC` and Pol II on `A`. This is **Option A**,
+and it is preferred over carrying mixed strands through the model because:
+
+- the eligible-site mask stays a function of sequence alone, so `get_valid_mask` needs
+  one new rule (`a`, for Pol II) rather than a strand argument threaded through it;
+- sampling needs no per-molecule strand draw, and cannot produce the doubled call
+  density of §8.1 item 2;
+- it costs nothing, per the per-strand rates above.
+
+RC here is a **plain flip**, not `reverse_complement_dna_and_smf`: on raw coordinates,
+flipping a `-` molecule's `(G, T)` gives a valid `+` molecule's `(C, A)` exactly, with no
+CpG/GpC shift and no lossy `CGC`/`GCG` collapse. The existing helper is built for the
+collapsed top-strand convention and is the wrong tool for this layout.
+
+Recording strand also buys a **pairing check independent of §7.3**: a genuine pair's two
+records must come from the same strand, and that test shares no assumption with span
+overlap. On chr4 it fires on **3 molecules of 142,230 (0.002%)**. Whether to promote it
+from a counter to a rejection rule is deliberately left until the six-chromosome counts
+are in — "the rule is sound and 3 is a tiny number" is the same reasoning that produced
+bug 3 in §7.5.
+
+None of the loader half is implemented. `AGENTS.md` gates input/output encoding changes
+behind discussion, and this is one.
+
+## 9. Depth thinning: wrong at 256x, wrong switched off, right at 2048x
 
 ### 9.1 The lane budget is nearly free
 
@@ -829,24 +947,32 @@ That is under 0.09% of the ~22,000 regulatory features, and in those places ther
 thousands of molecules where training needs tens — but it is not zero, and an earlier
 claim here that window selection "would never pick them" was wrong.
 
-### 9.3 Pol II-only reads: 4.3% of records, 2.0% of the signal
+### 9.3 Pol II-only reads: 4.7% of records, 2.6% of the signal
 
 `--keep-unmatched smf` discards reads the SMF mBED does not have. Read counts overstate
-what that costs, because those reads are short. On S2 chr4 (genome-wide pass queued as
-job 577849):
+what that costs, because those reads are short. Measured on **all six chromosomes**
+(job 577849):
 
 | class | reads | % reads | A calls | methylated | % of meth | meth rate |
 |---|---|---|---|---|---|---|
-| paired | 142,872 | 95.69% | 97,620,245 | 1,893,817 | **97.95%** | 0.0194 |
-| rejected pairing | 58 | 0.04% | 10,095 | 245 | 0.01% | 0.0243 |
-| Pol II-only | 6,376 | **4.27%** | 1,835,360 | 39,311 | **2.03%** | 0.0214 |
+| paired | 15,759,614 | 95.01% | 9,531,403,356 | 186,464,700 | **97.20%** | 0.0196 |
+| rejected pairing | 41,536 | 0.25% | 15,691,497 | 435,664 | 0.23% | 0.0278 |
+| Pol II-only | 786,747 | **4.74%** | 225,828,637 | 4,934,747 | **2.57%** | 0.0219 |
 
-Mean length is **1,077 bp against 2,522 bp for paired reads**, which is the whole of the
-discrepancy. Their methylation rate (0.0214) is close to the paired set's (0.0194), so
-they are not a population enriched for or depleted of Pol II — dropping them costs ~2% of
-the signal roughly uniformly. Note methylated calls are a *proxy*: at a ~2% genome-wide
-rate most `m` calls are background, so this is "2% of the data in which footprints would
-be found", not 2% of footprints.
+So discarding both non-paired classes drops 4.99% of the records but **2.80% of the Pol II
+methylated calls**. Per chromosome the Pol II-only share runs 4.27% (chr4) to 5.17%
+(chrX) of reads and 2.03% to 2.94% of methylated calls, so chr4 — unusually for this
+project — was representative here.
+
+Mean length is **1,077-1,285 bp against ~2,500 bp for paired reads**, which is the whole
+of the discrepancy. Their methylation rate (0.0219) sits 12% above the paired set's
+(0.0196), so they are not a population enriched for footprints in any way that matters;
+dropping them costs ~2.6% of the signal roughly uniformly. Note methylated calls are a
+*proxy*: at a ~2% genome-wide rate most `m` calls are background, so this is "2.6% of the
+data in which footprints would be found", not 2.6% of footprints.
+
+The reverse case is much rarer: **92,637 SMF records genome-wide** (0.59%) have no Pol II
+record claiming their ID at all. Those are kept, as Pol II-blank molecules.
 
 Likely cause, which ties to the QC asymmetry already open below: the SMF mBED is
 `methFiltered_min_0.05_max_0.95` while the Pol II mBED is `methUnfiltered`, so a
@@ -855,12 +981,36 @@ those whose SMF methylation fraction most easily falls outside 0.05-0.95 by chan
 that reading these are reads whose SMF channel was judged unreliable, which is a better
 argument for dropping them than "they have no SMF channel". **Decision: ignore them.**
 
-### 9.4 Recommended settings
+### 9.4 Settings adopted: `--target-depth 2048 --max-lanes 4096`
 
-`--target-depth 0` with `--max-lanes` high (4,096 keeps everything on chr4; the deepest
-chromosomes need more, pending measurement), leaving thinning available only as a
-hotspot backstop. This needs a reconversion, which should be combined with recording
-strand (§8) so it happens once.
+An earlier draft of this section recommended `--target-depth 0` (no thinning at all)
+with a high lane cap. That is worse than it looks: with thinning off, the lane cap alone
+decides what is lost, and loss past the cap is arrival-order-biased within a pileup
+rather than a uniform sample. The adopted setting instead puts the thinning target *far
+above* normal depth, so it is inactive everywhere except the §9.2 hotspots, where it
+degrades gracefully instead of letting the cap truncate.
+
+The justification is how little read mass sits above 2,048x:
+
+| target | embryo R1 reads above | sites above | S2 reads above | sites above |
+|---|---|---|---|---|
+| 256 (old default) | ~24% | — | ~70% | — |
+| **2,048** | **1.531%** | 0.354% | **3.231%** | 0.220% |
+
+So the new target touches 1.5-3.2% of reads over 0.2-0.4% of sites — against a default
+that was reshaping the majority of the data. And 4,096 lanes is both lossless on chr4
+(§9.1) and comfortably inside the writer's `int16` lane column (32,767) at ~1 GB of block
+buffer.
+
+Validated on S2 chr4: **142,230 molecules written, 99.1% of the 143,478 SMF records**,
+against 78.9% under the old default. 3,096 lanes used, **0 dropped past the cap**, 18.9 M
+SMF and 97.1 M Pol II calls, 61 s. Strand: 71,068 minus (50.0%), **0 unknown**, 3
+mismatches between the channels (0.002%).
+
+The six-chromosome reconversion at these settings is **queued but not finished** (jobs
+580252 / 580253 / 580254, see *Reproducing this*); chr4 is so far the only chromosome
+measured, which this project has three times now shown is not enough. The v1 output
+stays on disk as a fallback until it is.
 
 # Reproducing this
 
@@ -891,6 +1041,16 @@ before reporting `DONE`. Final job IDs: **552046** (S2), **549766** / **549767**
 total; the longest task was S2 chr3R at 17 min, peak 6.0 GB against a 16 GB request.
 The pairing check peaked at **8.4 GB against an 8 GB request** — request 16 GB if
 rerunning it.
+
+The §9.3 genome-wide Pol II accounting is job **577849**, `check_pairing.py` over the
+six chromosomes, 9-11 GB peak and ~2 min per chromosome. The v2 reconversion at the
+§8.2 / §9.4 settings is jobs **580252** (S2), **580253** / **580254** (embryo R1 / R2),
+writing to `/scratch/diamant/chromsmf/v2_*` with v1 left in place; same sbatch, with
+`-p htc-el10` and `--mem=16G --time=2:00:00` added. `htc-el8` had 3,079 jobs pending
+against `htc-el10`'s 598 when these were submitted, which is worth checking with
+`squeue -p <partition> -h -t pending | wc -l` before choosing. Because the sbatch
+invokes the `.py` at execution time rather than copying it, a pending array task picks
+up code edits made after submission — convenient here, a trap if not intended.
 
 Two Seneca-specific gotchas for the batch path: a batch script is not a login shell,
 so `~/.local/bin` must be put on `PATH` explicitly for `pixi`; and `NUMBA_CACHE_DIR`
@@ -938,6 +1098,16 @@ Two more from the §7 work:
 - **Read `data_preparation/SMF-ONT/` before touching ONT mBED data.** The §7 converter was
   written without it, and it already contains strand inference from the reference
   (`extract_mbed.py`) — the exact thing §8 turned out to need.
+- **Do not re-implement a decoder that already exists and is tested.** A throwaway script
+  to measure strand purity re-derived the mBED cumulative-delta decoding, got the position
+  offset wrong, and reported 19,999 of 20,000 reads as mixed-strand — flatly contradicting
+  a verified 0-of-800. Redone with `mbed_io.decode_calls`, two directories away: 0 mixed,
+  0 unclassifiable. The wrong answer was *more alarming* than the right one, which is the
+  direction that wastes the most time.
+- **`rm -f` on a log glob during a resubmit destroyed four completed results.** The
+  chr2L/2R/3L/3R pairing logs from job 551212 had just finished when the glob cleared the
+  directory; they had to be recomputed. Logs from a finished run are results, not
+  scratch — move them aside rather than deleting, or write each run to its own directory.
 
 # Related Notes
 
@@ -960,18 +1130,29 @@ Two more from the §7 work:
 - **Regenerating the S2 HMM segment TSV.** Needed for the (B)-based evaluation.
   Ask Colm, or re-run `m6A_HMM_discrete_v11_fast_sharded.py` ourselves.
 - ~~**Which branch to build on.**~~ **Resolved:** `nd_chromsmf`, off `nd_condition`.
-- **Per-strand masks and one-strand-per-read sampling.** The concrete shape the §8
-  finding forces on any loader change: eligible sites widened to `{C, G}` and `{A, T}`,
-  a per-molecule strand so only its own sites are unmasked, and a plain-flip RC rather
-  than `reverse_complement_dna_and_smf`. This is the main unresolved design question.
+- ~~**Per-strand masks and one-strand-per-read sampling.**~~ **Resolved: Option A**
+  (§8.2) — store raw coordinates plus a true `reverse` flag, canonicalise every molecule
+  to `+` at sampling time. The per-strand methylation rates differ by 1-2%, so nothing is
+  lost. Eligible sites stay a function of sequence alone; what remains is implementation:
+  an `a` target rule for the Pol II channel, per-molecule RC in `FigwigSMFDataset` (a
+  plain flip, *not* `reverse_complement_dna_and_smf`), and strand-aware region selection
+  in `figwig_windows.py`. **Not started — gated on sign-off per `AGENTS.md`.**
+- **Whether strand disagreement should reject a pairing.** A genuine pair's two records
+  must come from the same strand, and that test shares no assumption with §7.3's span
+  overlap, which makes it the only genuinely independent pairing check available. It
+  fires on 3 of 142,230 chr4 molecules (0.002%). Deliberately left as a counter until all
+  six chromosomes report, because "sound rule, tiny number, chr4 only" is precisely the
+  reasoning that produced bug 3 in §7.5.
 - **What the highest-coverage hotspots actually are.** The top two are not locally
   repetitive (§9.2), so collapsed tandem arrays do not explain them. Genome-wide k-mer
   multiplicity would settle whether dispersed repeat families are mismapping there. No
   gene or repeat annotation for dm6 is available on Seneca.
-- **Lane budget for the deepest chromosomes.** 4,096 lanes is lossless on chr4; the
-  deepest need up to ~62,000, which costs ~16 GB of writer memory at the current
-  `BLOCK`. Pending measurement on S2 chrX as job 578541. Reducing `BLOCK` is the obvious
-  lever if a high cap is wanted everywhere.
+- ~~**Lane budget for the deepest chromosomes.**~~ **Resolved by not needing it:** a
+  fully lossless cap would be ~62,000 lanes, which both exceeds the writer's `int16` lane
+  column (32,767) and costs ~16 GB of writer memory at the current `BLOCK`. With
+  `--target-depth 2048` the cap never binds — chr4 uses 3,096 of 4,096 and drops nothing
+  — so the question is moot unless thinning is removed. Reducing `BLOCK` remains the
+  lever if a truly lossless build is ever wanted.
 - **Encoding change needs sign-off.** `AssayType`, `get_valid_mask`, `SMFItem` and
   `CNNConfig.input_channels = 3` all assume one channel; `AGENTS.md` gates input/
   output encoding changes behind discussion.
@@ -984,15 +1165,24 @@ Two more from the §7 work:
   and the question turned out not to matter — all three datasets together are 7.7 GB,
   which fits in home's headroom if `/scratch` is ever purged. Re-converting is ~2.7
   CPU-hours, so the `.fw` files are reproducible rather than precious.
-- ~~**Whether to keep Pol II-only reads.**~~ **Resolved: ignore them.** They are 4.3% of
-  Pol II records but only 2.0% of methylated calls, because they average 1,077 bp against
-  2,522 bp, and their methylation rate matches the paired set's, so no distinct population
-  is lost (§9.3). Genome-wide confirmation queued as job 577849.
+- ~~**Whether to keep Pol II-only reads.**~~ **Resolved: ignore them**, and confirmed on
+  all six chromosomes (job 577849). They are 4.74% of Pol II records but only 2.57% of
+  methylated calls, because they average 1,077-1,285 bp against ~2,500 bp, and their
+  methylation rate sits within 12% of the paired set's, so no distinct population is lost
+  (§9.3).
 - **Whether the pairing disagreement in §7.3 is worth raising with Colm.** 0.26% is
   small enough to discard, but it may indicate the two pipelines differ in more than
   trimming — and if the DiMeLo alignments are the weaker set, that bears on the
   channel we are trying to model. The per-chromosome spread (chr4 0.041% against chrX
-  0.368%) hints at repeat content driving it.
+  0.368%) hints at repeat content driving it. The §7.4 duplicate read IDs belong in the
+  same conversation: ~0.04% of reads are aligned twice within one file, which is a
+  property of his alignment step rather than of anything downstream.
+- **v2 reconversion results.** Jobs 580252-4 were still queued when this pass was
+  written, so every v2 number here is chr4-only. What they will settle: per-chromosome
+  retention at `--target-depth 2048`, whether 4,096 lanes binds anywhere, the
+  genome-wide `strand unknown` and `strand mismatch` counts (the latter decides the
+  question above), and whether the whole set still round-trip verifies. Until then the
+  v1 files under `/scratch/diamant/chromsmf/{S2_DMSO,embryo_*}` are what exists.
 - Whether the `chrUn_*` scaffolds and chr4 are worth keeping at all.
 - For the asymmetric plan: does a sample/cell-type condition token suffice to
   keep the two accessibility landscapes separate, or does the Pol II channel
