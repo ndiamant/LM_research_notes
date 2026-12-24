@@ -1,5 +1,5 @@
 ---
-title: "Drosophila SMF + RNA Pol-II joint modeling: Colm Doyle's mBED data assessed on dm6 (SMF excellent at ~700x; the 2-3 hr embryo Pol II channel has no promoter signal — 1.21x bulk TSS, 703/12,635 TSSs, HMM tracts at 1.04x chance vs 1.76x for an H3K4me3 control — while S2 DMSO gives 2.52x, 3,756/12,603 TSSs and 11.3% HMM-marked molecules, so prototype on S2; proposed split train chr2L+chr3R+chrX+chr4 / val chr2R / test chr3L)"
+title: "Drosophila SMF + RNA Pol-II joint modeling: Colm Doyle's mBED data assessed on dm6 (SMF excellent at ~700x; the 2-3 hr embryo Pol II channel has no promoter signal — 1.21x bulk TSS, 703/12,635 TSSs, HMM tracts at 1.04x chance vs 1.76x for an H3K4me3 control — while S2 DMSO gives 2.52x, 3,756/12,603 TSSs and 11.3% HMM-marked molecules, so prototype on S2; proposed split train chr2L+chr3R+chrX+chr4 / val chr2R / test chr3L; two-channel figwig converter built on nd_chromsmf and all three datasets converted, which revealed the two channels are aligned independently and disagree on placement for 0.26% of shared reads)"
 date: 2026-12-23
 project: smfnet
 agent: Claude Opus 5 (Claude Code)
@@ -8,12 +8,14 @@ sources:
   - /g/krebs/cdoyle/DrosEmbryo_SMF_analysis (EMBL Seneca)
   - Email from Colm Doyle (EMBL), four mBED paths
   - /g/krebs/boulanger/DB/Annotation_genome/Dmelanogaster/dm6
+  - kundajelab/SMFNet-dev@nd_chromsmf (data_preparation/chromSMF)
 tags:
   - drosophila
   - dimelo
   - rna-pol-ii
   - multimodal
   - data-assessment
+  - data-conversion
   - negative-result
 ---
 
@@ -44,6 +46,15 @@ Three findings, in order of importance:
 The reference genome question is settled from the pipeline's own recorded
 parameters — UCSC **dm6**, identical for both modalities — so there was no need
 to ask Colm.
+
+**Update 2026-12-24: the data is converted** (*Details* §7). A two-channel figwig
+converter is on branch `nd_chromsmf`; all three datasets — S2 two-channel plus both
+embryo SMF replicates, 32.5 M molecules and 14.7 billion calls in 7.7 GB — are built
+and round-trip verified. Building it surfaced one fact about the supplied data that
+the derived tracks could not show: **the SMF and Pol II channels are aligned
+independently, and for 0.26% of shared read IDs they place the molecule somewhere
+genuinely different** (§7.3). Those pairings are rejected rather than merged; merging
+them fabricates molecules spanning both loci.
 
 ![Pol II and SMF signal at CAGE TSSs, embryo vs S2](drosophila-pol2-smf-joint-modeling-data-assessment/pol2_signal.png)
 
@@ -88,6 +99,13 @@ while SMF accessibility is strong in both; per-TSS, 29.8% of S2 promoters exceed
   (per-read methylation 0.368 vs 0.280).
 - Proposed split: **train chr2L + chr3R + chrX + chr4, val chr2R, test chr3L**;
   drop chrY, chrM and all `chrUn_*`.
+- **The two channels are aligned independently.** For 0.26% of shared read IDs
+  (41,536 of 15.8 M) the SMF and DiMeLo mBEDs place the molecule at genuinely
+  different loci; those pairings must be rejected, not merged over their union. Rates
+  vary 9x across chromosomes (chr4 0.041%, chrX 0.368%). §7.3.
+- **Converted data exists:** branch `nd_chromsmf`, `value = smf + 3 * pol2` per base,
+  512 lanes after hash-based depth thinning to 256x, 32.5 M molecules / 14.7 billion
+  calls / 7.7 GB under `/scratch/diamant/chromsmf/`, all round-trip verified. §7.
 
 # Details
 
@@ -534,15 +552,160 @@ promoters per held-out arm is thin but workable for a channel-specific metric, a
 there are >24,000 windows per arm for the SMF channel. The same split applies
 unchanged to the embryo data if we return to it.
 
+## 7. The figwig converter, and what building it revealed about pairing
+
+*Added 2026-12-24.* The data is now converted. Branch
+[`nd_chromsmf`](https://github.com/kundajelab/SMFNet-dev/tree/nd_chromsmf) off
+`nd_condition`, six commits, in `data_preparation/chromSMF/`. This resolves the
+"which branch" and "where to stage output" questions below.
+
+### 7.1 Encoding and layout
+
+One `uint8` per base per molecule holds both channels: **`value = smf + 3 * pol2`**,
+range 0-8, decoded as `(value % 3, value // 3)`. Per channel, 0 is "no call or no
+molecule", and then:
+
+| | 1 | 2 |
+|---|---|---|
+| SMF | accessible (`m`) | protected (`u`) |
+| Pol II | no Pol II (`u`) | Pol II present (`m`) |
+
+**The two channels have opposite polarity**, and this is the single most dangerous
+thing in the format: SMF methylated means *accessible*, DiMeLo methylated means
+*protein occupied*. The mapping tables are therefore written out explicitly
+(`SMF_FROM_MBED`, `POL2_FROM_MBED`) rather than shared, and asserted against each
+other in the tests.
+
+Output is `<chrom>.fw` plus `<chrom>.molecules.npz` (layout `smfnet-chromsmf-lanes`
+v1), the molecule table carrying `start, end, lane, reverse, has_smf, has_pol2,
+read_id`. `has_pol2` is what lets an SMF-only sample sit in the same pooled set — see
+§5. `figwig_windows.py` reads only `start`/`end` from these tables, so the existing
+region-selection step runs against them unchanged.
+
+Depth thinning is not optional. At 512 lanes the raw pileups lose **98-99%** of
+molecules (max depth: embryo chr4 5,423, chr2L 15,225, chrX 61,988), and even 3,072
+lanes still loses 1-8%. `--target-depth` (default 256) thins by hashing the read ID,
+with the accept probability set from local depth on a 128 bp grid, so the decision is
+stable across runs and identical for both channels of a molecule. Drop rates fall to
+0.03-0.14%. The decision is taken *before* the call string is decoded, which is most
+of the per-record cost.
+
+### 7.2 Converted output
+
+All verified by round-trip against the source mBEDs (`verify_chromsmf_figwig.py`),
+under `/scratch/diamant/chromsmf/`:
+
+| sample | molecules | paired | SMF calls | Pol II calls | size |
+|---|---|---|---|---|---|
+| S2 DMSO (two-channel) | 12,136,486 | 99.71% | 2,240,330,098 | 7,384,907,163 | 4.51 GB |
+| embryo 2-3hr R1 (SMF only) | 9,856,756 | — | 2,534,649,000 | — | 1.61 GB |
+| embryo 2-3hr R2 (SMF only) | 10,481,116 | — | 2,517,784,388 | — | 1.62 GB |
+
+32.5 M molecules and 14.7 billion calls in 7.7 GB, which is small enough that the
+`/scratch`-vs-home question is moot.
+
+### 7.3 The two channels are aligned separately, and 0.26% disagree about where the read is
+
+**This is a property of the supplied data, not of the converter, and it was not
+visible from the derived tracks used for §§1-6.** The SMF and DiMeLo calls are
+basecalled and aligned independently, so a read ID present in both mBEDs is not
+always at the same locus in both. Read IDs are unique within each file (checked on
+chr4 for both), so these are genuinely two alignments of one read disagreeing.
+
+The metric is **reciprocal overlap as a fraction of the shorter span**: for spans
+`[s1,e1)` and `[s2,e2)`, `overlap = min(e1,e2) - max(s1,s2)` over
+`shorter = min(e1-s1, e2-s2)`. Normalising by the shorter span (not the union)
+deliberately ignores end-trimming and containment, which are benign and routine, so
+the metric falls only when the two alignments genuinely sit apart.
+
+Measured on all six S2 chromosomes with `check_pairing.py` (columns are mutually
+exclusive and sum to shared IDs):
+
+| chrom | shared IDs | identical | >=0.99 | .9-.99 | .5-.9 | <0.5 | no overlap | rejected |
+|---|---|---|---|---|---|---|---|---|
+| chr2L | 3,105,511 | 3,067,595 | 28,803 | 17 | 96 | 180 | 8,820 | 0.290% |
+| chr2R | 3,409,924 | 3,366,502 | 31,418 | 33 | 65 | 56 | 11,850 | 0.349% |
+| chr3L | 3,277,796 | 3,239,856 | 30,885 | 33 | 49 | 36 | 6,937 | 0.213% |
+| chr3R | 3,985,787 | 3,940,712 | 38,303 | 33 | 47 | 68 | 6,624 | 0.168% |
+| chr4 | 142,930 | 141,646 | 1,225 | 1 | 0 | 0 | 58 | 0.041% |
+| chrX | 1,879,202 | 1,855,171 | 17,042 | 18 | 64 | 42 | 6,865 | 0.368% |
+| **all** | 15,801,150 | 15,611,482 | 147,676 | 135 | 321 | 382 | 41,154 | **0.263%** |
+
+Such a molecule is **unpaired**: the SMF alignment is kept and the Pol II placement
+discarded. Pairing one invents a molecule spanning both loci, carrying SMF calls at
+one end and Pol II calls at the other — on chr4 a median of 17.5 kb of lane each,
+**1.19 Mb of fabricated coverage on a 1.35 Mb chromosome**.
+
+Two cautions about that table. The distribution is bimodal but the middle is a thin
+tail, not an empty gap: 456 pairs genome-wide lie between 0.5 and 0.99, so
+`MIN_RECIPROCAL_OVERLAP` can sit anywhere in that range and 0.5 is just a round number
+in the sparse region. And **chr4 is not representative** — it is the best-behaved
+chromosome by 4-9x, with nothing below 0.99 except the fully disjoint.
+
+### 7.4 Three bugs, and why the obvious checks missed them
+
+Worth recording, because each hid from a check that looked sufficient:
+
+1. **`--slack` defaulting to 0 — the consequential one.** The merge streams both files
+   in coordinate order and buffers a record until the other stream passes its start by
+   `--slack`. At zero, a record is released as unmatched the instant the other stream
+   steps past it, so over deep coverage *every* molecule whose two alignments do not
+   start at the identical base was unpaired: 340 on chr4 (0.24%), of which only 58
+   deserved it. Default is now 10,000; slack 2,000 and 100,000 give identical output,
+   so no real pair needs more than ~2 kb.
+2. **Pairing by read ID alone**, fixed by the overlap test in §7.3.
+3. **A bare overlap test**, generalised from chr4 before the other five chromosomes
+   were measured. Corrected to the 0.5 threshold.
+
+The call-by-call verifier **cannot** catch any of these: it clips each mBED record to
+the molecule's window, so two records at unrelated loci both land inside their union
+span and compare equal. It now also checks that a molecule's span is the union of its
+sources' spans. And the `disjoint` counter read a reassuring **0** on real data for a
+while — not because the data was clean, but because zero slack had already thrown
+those pairs away for the wrong reason, along with 282 good ones. A clean number from a
+check that cannot fail is worth distrusting.
+
+Note also that the run-time `disjoint` counter and `check_pairing.py` measure
+different things and will not agree: chrX reports 513 against 6,907 rejectable pairs
+in the raw mBEDs, because a pair starting more than `--slack` apart never meets in the
+merge at all and is simply released unmatched, and because thinning removes reads
+first. The molecule's fate is the same; only the accounting route differs.
+
 # Reproducing this
 
-All analysis scripts and the exact commands are in
+All analysis scripts and the exact commands for §§1-6 are in
 [`scripts/`](drosophila-pol2-smf-joint-modeling-data-assessment/scripts/README.md),
-copied out of a session scratch directory so they survive. Nothing here reads the
+copied out of a session scratch directory so they survive. Nothing there reads the
 29-98 GB per-read mBEDs; everything uses the small derived tracks
 (`*_freqs_std_collapsed_*.bed.gz`, `*_read_stats_*.bed.gz`, `dm6_HMM_regions.tsv`),
 which is what made the whole assessment cheap. Total compute was a few CPU-minutes
 per pass on the **Seneca login node** — no Slurm job was submitted.
+
+The §7 conversion is the exception: it reads the full mBEDs and ran on Slurm
+(`htc-el8`, account `krebs`), one chromosome per array task, from
+`data_preparation/chromSMF/` on `nd_chromsmf`:
+
+```bash
+S2=/g/krebs/cdoyle/DrosEmbryo_SMF_analysis/SMF_ONT/20260319_S2_cells_chrSMF_RNAPII_2SP_DMSO_R1_R2_merge
+OUT=/scratch/diamant/chromsmf/S2_DMSO; mkdir -p "$OUT/logs"
+SMF=$S2/DE_SMF/mBED/S2_cells_RNAPII_2SP_DMSO_Cs_merged_methcalls_llr_2.0_mot_CG-GC_methFiltered_min_0.05_max_0.95.bed.gz \
+POL2=$S2/dimelo/mBED/dimelo_S2_cells_DMSO_R1_R2_merge_methcalls_llr_2.0_mot_A_methUnfiltered.bed.gz \
+FASTA=/g/krebs/boulanger/DB/Genome_indexes/dm6.fa.fai OUT=$OUT \
+  sbatch -p htc-el8 -A krebs -o "$OUT/logs/%A_%a.log" chromsmf_to_figwig.sbatch
+```
+
+Omit `POL2` for an SMF-only sample; the sbatch runs `verify_chromsmf_figwig.py`
+before reporting `DONE`. Final job IDs: **552046** (S2), **549766** / **549767**
+(embryo R1 / R2), **552063** (the §7.3 pairing check). Cost was ~2.7 CPU-hours in
+total; the longest task was S2 chr3R at 17 min, peak 6.0 GB against a 16 GB request.
+The pairing check peaked at **8.4 GB against an 8 GB request** — request 16 GB if
+rerunning it.
+
+Two Seneca-specific gotchas for the batch path: a batch script is not a login shell,
+so `~/.local/bin` must be put on `PATH` explicitly for `pixi`; and `NUMBA_CACHE_DIR`
+must point at node-local storage, because array tasks starting together otherwise
+compile figwig's kernels into the same shared-filesystem directory and can fail with a
+stale file handle.
 
 Two environment notes specific to Seneca:
 
@@ -565,6 +728,16 @@ Two mistakes worth not repeating, both recorded in `scripts/README.md`:
   conclusion; only a full pass over `read_stats` gives the true length
   distribution.
 
+Two more from the §7 work:
+
+- **chr4 is the wrong chromosome to validate on.** It is the smallest and runs fastest,
+  which makes it the natural test case, but it is also the best-behaved by 4-9x on
+  every pairing measure. A rule generalised from it (the bare overlap test) had to be
+  corrected once the other five were measured. Validate on chr4 *and* chrX.
+- **`--keep-unmatched smf` is silent.** A molecule whose pairing is rejected looks
+  identical in the output to one the Pol II file never had. Only the `disjoint`
+  counter in the metadata distinguishes them, so read it.
+
 # Related Notes
 
 - [Covariation decline and LR annealing](../2026-12-02/covariation-decline-annealing.md):
@@ -585,10 +758,7 @@ Two mistakes worth not repeating, both recorded in `scripts/README.md`:
 
 - **Regenerating the S2 HMM segment TSV.** Needed for the (B)-based evaluation.
   Ask Colm, or re-run `m6A_HMM_discrete_v11_fast_sharded.py` ourselves.
-- **Which branch to build on.** `main` carries Till's standalone `figwig_loader/`;
-  `nd_unet_figwig` / `nd_condition` carry `src/smf_net/figwig_data.py` and the
-  100-epoch recipe. The two file sets are disjoint. Probably a new branch off
-  `nd_condition`.
+- ~~**Which branch to build on.**~~ **Resolved:** `nd_chromsmf`, off `nd_condition`.
 - **Encoding change needs sign-off.** `AssayType`, `get_valid_mask`, `SMFItem` and
   `CNNConfig.input_channels = 3` all assume one channel; `AGENTS.md` gates input/
   output encoding changes behind discussion.
@@ -597,9 +767,20 @@ Two mistakes worth not repeating, both recorded in `scripts/README.md`:
   embryo run and his S2 RNAPII run both work.
 - **QC asymmetry** between `methFiltered` SMF and `methUnfiltered` Pol II — whether
   to impose a matched filter so the shared-molecule set is consistent.
-- **Where to stage converted output.** Home has ~36 GB headroom (46 GB quota);
-  `/scratch` has 39 TB free and is writable. Unresolved whether to convert S2
-  (9.8 GB SMF + 33.7 GB Pol II mBED) or the embryo's 214 GB.
+- ~~**Where to stage converted output.**~~ **Resolved:** `/scratch/diamant/chromsmf/`,
+  and the question turned out not to matter — all three datasets together are 7.7 GB,
+  which fits in home's headroom if `/scratch` is ever purged. Re-converting is ~2.7
+  CPU-hours, so the `.fw` files are reproducible rather than precious.
+- **Whether to keep Pol II-only reads.** `--keep-unmatched smf` currently discards
+  them (6,376 on S2 chr4, 4.3% of Pol II records) while keeping SMF-only reads. The
+  asymmetry is deliberate — SMF is the base modality and the embryo data is SMF-only —
+  but under independent per-modality masking a Pol II-only molecule is still a valid
+  training item, so this is a modelling choice to revisit, not a settled one.
+- **Whether the pairing disagreement in §7.3 is worth raising with Colm.** 0.26% is
+  small enough to discard, but it may indicate the two pipelines differ in more than
+  trimming — and if the DiMeLo alignments are the weaker set, that bears on the
+  channel we are trying to model. The per-chromosome spread (chr4 0.041% against chrX
+  0.368%) hints at repeat content driving it.
 - Whether the `chrUn_*` scaffolds and chr4 are worth keeping at all.
 - For the asymmetric plan: does a sample/cell-type condition token suffice to
   keep the two accessibility landscapes separate, or does the Pol II channel
@@ -625,3 +806,5 @@ Two mistakes worth not repeating, both recorded in `scripts/README.md`:
 - `/g/krebs/boulanger/DB/Genome_indexes/dm6.fa` and `dm6.fa.fai`
 - `figwig_loader/mbed_to_figwig.py` and `figwig_loader/README.txt` in
   `kundajelab/SMFNet-dev@main`
+- `data_preparation/chromSMF/` on `kundajelab/SMFNet-dev@nd_chromsmf` — the §7
+  converter, its `README.md`, and `check_pairing.py`, which produces the §7.3 table
