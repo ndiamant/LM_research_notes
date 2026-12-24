@@ -1008,7 +1008,7 @@ SMF and 97.1 M Pol II calls, 61 s. Strand: 71,068 minus (50.0%), **0 unknown**, 
 mismatches between the channels (0.002%).
 
 The six-chromosome reconversion at these settings is **queued but not finished** (jobs
-580252 / 580253 / 580254, see *Reproducing this*); chr4 is so far the only chromosome
+580710 / 580711 / 580712, see *Reproducing this*); chr4 is so far the only chromosome
 measured, which this project has three times now shown is not enough. The v1 output
 stays on disk as a fallback until it is.
 
@@ -1044,7 +1044,7 @@ rerunning it.
 
 The §9.3 genome-wide Pol II accounting is job **577849**, `check_pairing.py` over the
 six chromosomes, 9-11 GB peak and ~2 min per chromosome. The v2 reconversion at the
-§8.2 / §9.4 settings is jobs **580252** (S2), **580253** / **580254** (embryo R1 / R2),
+§8.2 / §9.4 settings is jobs **580710** (S2), **580711** / **580712** (embryo R1 / R2),
 writing to `/scratch/diamant/chromsmf/v2_*` with v1 left in place; same sbatch, with
 `-p htc-el10` and `--mem=16G --time=2:00:00` added. `htc-el8` had 3,079 jobs pending
 against `htc-el10`'s 598 when these were submitted, which is worth checking with
@@ -1108,6 +1108,22 @@ Two more from the §7 work:
   chr2L/2R/3L/3R pairing logs from job 551212 had just finished when the glob cleared the
   directory; they had to be recomputed. Logs from a finished run are results, not
   scratch — move them aside rather than deleting, or write each run to its own directory.
+- **A wrapper's fallback defaults silently shadowed the tool's own.** `chromsmf_to_figwig
+  .sbatch` carried `TARGET_DEPTH=${TARGET_DEPTH:-256}` / `MAX_LANES=${MAX_LANES:-512}` and
+  always passed the flags, so raising the converter's CLI defaults to 2048/4096 changed
+  nothing for any batch run — and the log header printed `target_depth=256 max_lanes=512`
+  as though that were the intended setting, which is what finally gave it away. A whole
+  six-chromosome reconversion ran and verified clean at the old settings before this was
+  spotted. The sbatch now passes each flag only when the submitter sets one. **Defaults
+  belong in exactly one place**; a wrapper that repeats them is a second source of truth
+  that no test compares against the first.
+- **Retyping a path instead of copying it from the previous run's log.** Embryo R1's SMF
+  mBED sits under an extra `mBED_methcalls/` level that the derived tracks beside it do
+  not have, and R2's path has neither that level nor R1's `add_sequencing/merged`. The
+  v2 submission dropped `mBED_methcalls/` and both embryo jobs died in under a second.
+  Cheap only because the sbatch checks its inputs exist first: without that guard the run
+  would have produced six empty `.fw` files, and the round-trip verifier samples molecules
+  *from the table*, so an empty table has nothing to disagree with and reports `OK`.
 
 # Related Notes
 
@@ -1177,7 +1193,7 @@ Two more from the §7 work:
   0.368%) hints at repeat content driving it. The §7.4 duplicate read IDs belong in the
   same conversation: ~0.04% of reads are aligned twice within one file, which is a
   property of his alignment step rather than of anything downstream.
-- **v2 reconversion results.** Jobs 580252-4 were still queued when this pass was
+- **v2 reconversion results.** Jobs 580710-2 were still queued when this pass was
   written, so every v2 number here is chr4-only. What they will settle: per-chromosome
   retention at `--target-depth 2048`, whether 4,096 lanes binds anywhere, the
   genome-wide `strand unknown` and `strand mismatch` counts (the latter decides the
