@@ -1,5 +1,5 @@
 ---
-title: "Drosophila SMF + RNA Pol-II joint modeling: Colm Doyle's mBED data assessed on dm6 (SMF excellent at ~700x; the 2-3 hr embryo Pol II channel has no promoter signal — 1.21x bulk TSS, 703/12,635 TSSs, HMM tracts at 1.04x chance vs 1.76x for an H3K4me3 control — while S2 DMSO gives 2.52x, 3,756/12,603 TSSs and 11.3% HMM-marked molecules, so prototype on S2; proposed split train chr2L+chr3R+chrX+chr4 / val chr2R / test chr3L; two-channel figwig converter built on nd_chromsmf and all three datasets converted, which revealed the two channels are aligned independently and disagree on placement for 0.26% of shared reads; then, on review, that ONT simplex reads carry calls on one strand per molecule — + on C/A, - on G/T, 0 mixed of 40,000 — so the cg_gc mask would silently drop half the SMF data, resolved by storing a true reverse flag and canonicalising to + in the loader since the two strands' methylation rates agree to 1-2%; --target-depth 256 thinning was the wrong default and so is switching thinning off, settled at 2048 with 4,096 lanes; and read IDs are not unique within an mBED, 6,262 duplicated genome-wide but none on chr4, which was silently dropping molecules; the reconversion is now done and verified on all 18 chromosome-dataset pairs — 61.2 M molecules and 23.4 billion calls in 13.1 GB against v1's 32.5 M and 14.7 billion, S2 retention 76.3% -> 95.8% and embryo R1 ~30% -> ~99.9%, which roughly doubles pooled SMF calls and retires the long-range concern; strand disagreement between the channels now rejects the pairing, 388 of 15.2 M S2 molecules, half of them with identical spans in both channels)"
+title: "Drosophila SMF + RNA Pol-II joint modeling: Colm Doyle's mBED data assessed on dm6 (SMF excellent at ~700x; the 2-3 hr embryo Pol II channel has no promoter signal — 1.21x bulk TSS, 703/12,635 TSSs, HMM tracts at 1.04x chance vs 1.76x for an H3K4me3 control — while S2 DMSO gives 2.52x, 3,756/12,603 TSSs and 11.3% HMM-marked molecules, so prototype on S2; proposed split train chr2L+chr3R+chrX+chr4 / val chr2R / test chr3L; two-channel figwig converter built on nd_chromsmf and all three datasets converted, which revealed the two channels are aligned independently and disagree on placement for 0.26% of shared reads; then, on review, that ONT simplex reads carry calls on one strand per molecule — + on C/A, - on G/T, 0 mixed of 40,000 — so the cg_gc mask would silently drop half the SMF data, resolved by storing a true reverse flag and canonicalising to + in the loader since the two strands' methylation rates agree to 1-2%; --target-depth 256 thinning was the wrong default and so is switching thinning off, settled at 2048 with 4,096 lanes; and read IDs are not unique within an mBED, 6,262 duplicated genome-wide but none on chr4, which was silently dropping molecules; the reconversion is now done and verified on all 18 chromosome-dataset pairs — 61.2 M molecules and 23.4 billion calls in 13.1 GB against v1's 32.5 M and 14.7 billion, and 97.89% of all 62.5 M source molecules retained against v1's 51.96% (S2 76.33% -> 95.81%, embryo R1 30.65% -> 98.35%, embryo R2 72.58% -> 99.17%, each counted against the source mBEDs after two earlier retention claims turned out to have been back-calculated from the converter's own output), which roughly doubles pooled SMF calls and retires the long-range concern; strand disagreement between the channels now rejects the pairing, 388 of 15.2 M S2 molecules, half of them with identical spans in both channels; and the smfnet-chromsmf-lanes storage format is specified in full, including the two facts a loader cannot get wrong — value 0 means both 'no molecule' and 'molecule, no call', and has_pol2 is the only thing separating 'no Pol II bound' from 'no Pol II assay')"
 date: 2026-12-23
 project: smfnet
 agent: Claude Opus 5 (Claude Code)
@@ -84,8 +84,10 @@ the duplicate IDs — so nothing here is believed until chrX agrees.
 
 **Update 2026-12-24 (fourth pass). The reconversion is done and measured** — all three
 datasets, 18 chromosomes, every one round-trip verified: **61.2 M molecules and 23.4
-billion calls in 13.1 GB**, against v1's 32.5 M and 14.7 billion (§9.5). Embryo R1 gains
-**3.21x** because it was the replicate v1 thinning hurt worst, which retires the long-range
+billion calls in 13.1 GB**, against v1's 32.5 M and 14.7 billion (§9.5). Counted against
+the source mBEDs, the build **holds 97.89% of all 62.5 M molecules Colm's pipelines
+called, against v1's 51.96%**. Embryo R1 gains **3.21x** because it was the replicate v1
+thinning hurt worst — 30.65% retained then, 98.35% now — which retires the long-range
 concern §9.1 raised: pooled SMF calls roughly double and §5's 16 kb argument is back on its
 original footing. Strand splits 49.97-50.22% on every chromosome and `strand unknown` is
 **0** across all 23.4 billion calls. One rule changed as a result: **strand disagreement
@@ -93,6 +95,19 @@ between the two channels now rejects the pairing** (§8.2), decided on the full 
 count rather than chr4's — it costs 388 molecules' Pol II channels of 15.2 M, and on chrX
 50 of the 99 cases had *identical* spans in both channels, so no span-based check could
 have caught them.
+
+**Update 2026-12-24 (fifth pass).** §7.1 is now a full specification of the storage format
+rather than a sketch of the encoding — the three files per chromosome, the lane-packing
+invariant and the three ways it can be misread, the molecule table's columns and dtypes,
+the metadata, how to read a molecule or a window back, and what differs from the fiberseq
+layout it is modelled on. Writing it out turned up two wrong retention claims in the
+fourth pass, both since corrected and both the same mistake: **a retention figure
+back-calculated from the converter's own output rather than counted against its input.**
+Depth thinning discards molecules before any counter sees them, so `0 skipped and
+0 dropped` does not mean lossless. Counting the source mBED records directly gives
+**97.89% of 62.5 M molecules retained across the three datasets**, against v1's 51.96% —
+embryo R1 at 98.35% rather than the "~99.9%" previously asserted, embryo R2 at 99.17%
+rather than "exactly lossless".
 
 ![Pol II and SMF signal at CAGE TSSs, embryo vs S2](drosophila-pol2-smf-joint-modeling-data-assessment/pol2_signal.png)
 
@@ -173,10 +188,13 @@ while SMF accessibility is strong in both; per-TSS, 29.8% of S2 promoters exceed
   `/scratch/diamant/chromsmf/`, 18 of 18 chromosomes round-trip verified. Use
   `v3_S2_DMSO` + `v2_embryo_R1` + `v2_embryo_R2`. §7, §9.5. The v1 build (512 lanes,
   thinned to 256x, no strand, 32.5 M molecules) is superseded but kept on disk.
-- **Retention rose from 76.3% to 95.8% on S2 and from ~30% to ~99.9% on embryo R1**, which
-  roughly doubles pooled SMF calls (7.29 G -> 14.25 G) and retires the long-range concern
-  in §9.1. The gain tracks `target / median_depth` to within 2 points on both embryo
-  replicates. §9.5.
+- **The build holds 97.89% of all 62.5 M source molecules against v1's 51.96%** — S2
+  76.33% -> 95.81%, embryo R1 30.65% -> 98.35%, embryo R2 72.58% -> 99.17%, each measured
+  against a direct count of the source mBED records rather than inferred from the output.
+  This roughly doubles pooled SMF calls (7.29 G -> 14.25 G) and retires the long-range
+  concern in §9.1. The `target / median_depth` thinning model predicts v1's loss to within
+  0.2-2.5 points on the autosomes but is **4-14 points out on chrX**, whose depth is the
+  most skewed in every dataset. §9.5.
 - **Strand disagreement between the channels now rejects the pairing** — 388 of 15.2 M S2
   molecules (0.0025%), and on chrX 50 of 99 such pairs had *identical* spans in both
   channels, so `spans_overlap` could never have caught them. §8.2.
@@ -1106,9 +1124,12 @@ genome-wide read totals against six-chromosome output):
 
 | dataset | median local depth (128 bp grid) | SMF records | written | kept |
 |---|---|---|---|---|
-| S2 DMSO | 145-299 | 15,900,049 | 12,136,486 | **76.3%** |
-| embryo R1 | 631-887 | — | 9,856,756 | ~30% (depth/target) |
-| embryo R2 | 261-371 | — | 10,481,116 | high; at target |
+| S2 DMSO | 145-299 | 15,900,049 | 12,136,486 | **76.33%** |
+| embryo R1 | 631-887 | 32,154,657 | 9,856,756 | **30.65%** |
+| embryo R2 | 261-371 | 14,440,918 | 10,481,116 | **72.58%** |
+
+*(Record counts for the two embryo replicates were measured later, for §9.5; this table
+originally carried "~30% (depth/target)" and "high; at target" in their place.)*
 
 S2's median local depth is at or below the 256 target, so its loss is concentrated above
 it; embryo R1 sits 2.5-3.5x above target, so it is thinned to ~30% almost everywhere.
@@ -1117,10 +1138,12 @@ Because thinning ignores read length, embryo R1's 16 kb full-span depth falls fr
 That constrains a later long-window phase, not the current S2-only 2 kb prototype.
 
 > **Superseded for the current build.** Everything in this subsection describes the v1
-> files at `--target-depth 256`. At the adopted 2,048 (§9.4) embryo R1 retains ~99.9%
-> rather than ~30%, so the 142x -> 40x collapse and the 210x -> 90x pooling loss **do not
-> apply**; see §9.5 for the measured retention. The subsection is kept because the lane
-> sweep and the arrival-order-bias argument are what chose the setting.
+> files at `--target-depth 256`. At the adopted 2,048 (§9.4) embryo R1 retains **98.35%**
+> rather than 30.65%, both now measured against a count of the source records, so the
+> 142x -> 40x collapse and the 210x -> 90x pooling loss **do not apply**; see §9.5. The
+> table's own "~30% (depth/target)" and "high; at target" entries were estimates, and the
+> measured values are 30.65% and 72.58%. The subsection is kept because the lane sweep and
+> the arrival-order-bias argument are what chose the setting.
 
 Do **not** fix this with length-biased selection on S2: §4 measured HMM-marked S2 reads
 at 4,244 bp against 2,285 bp unmarked, so preferring long reads would inflate the apparent
@@ -1239,63 +1262,84 @@ And across datasets, against the v1 build:
 | embryo R2 | 261-371 | 10,481,116 | 14,320,968 | 1.37x | 3,408,227,687 | — | 2.3 GB |
 | **all** | — | **32,474,358** | **61,179,178** | **1.88x** | **14,245,440,453** | **9,165,979,914** | **13.1 GB** |
 
-**23.4 billion calls against v1's 14.7 billion, for 13.1 GB against 8.0 GB.** Four things
+**23.4 billion calls against v1's 14.7 billion, for 13.1 GB against 8.0 GB.** Five things
 in this worth keeping:
 
 1. **Retention is now measured against the source, not inferred.** This bullet previously
    back-calculated it from the molecule counts, which is wrong twice over: the `v2/v3
    molecules` column is not the source record total, because **thinned molecules reach no
    counter** (§7.1), and the two figures it quoted were chr2L's, not the dataset's. The
-   denominator has to come from counting mBED records directly. Done for **embryo R2** —
-   six serial `tabix | wc -l` passes over the 12 GB mBED, about eight minutes — against a
-   prediction of `target / median_depth`:
+   denominator has to come from counting mBED records directly, which has now been done
+   for both embryo replicates (job **591858**, and six serial `tabix | wc -l` passes for
+   R2). S2's record total was already measured for §9.1. Against the source:
 
-   | chrom | median depth | source records | v1 kept | predicted | v2 kept |
-   |---|---|---|---|---|---|
-   | chr2L | 353 | 2,624,710 | 70.47% | 72.52% | 99.57% |
-   | chr2R | 355 | 2,860,885 | 69.65% | 72.11% | 99.83% |
-   | chr3L | 354 | 3,116,640 | 70.48% | 72.32% | 99.77% |
-   | chr3R | 350 | 3,540,879 | 71.78% | 73.14% | 99.99% |
-   | chr4 | 371 | 148,017 | 66.87% | 69.00% | 99.95% |
-   | chrX | 261 | 2,149,787 | **83.82%** | **98.08%** | **95.54%** |
-   | **all** | — | **14,440,918** | **72.58%** | 76.32% | **99.17%** |
+   | dataset | source records | v1 kept | current build kept |
+   |---|---|---|---|
+   | S2 DMSO | 15,900,049 | 76.33% | **95.81%** |
+   | embryo R1 | 32,154,657 | 30.65% | **98.35%** |
+   | embryo R2 | 14,440,918 | 72.58% | **99.17%** |
+   | **all three** | **62,495,624** | **51.96%** | **97.89%** |
 
-   The model holds on the autosomes, over-predicting v1 retention by a consistent 1.4-2.5
-   points — expected, since thinning uses *local* depth and the median understates how
-   much mass sits above the target. **On chrX it is out by 14 points** (98.1% predicted,
-   83.8% actual), because chrX's depth distribution is the most skewed of the six: median
-   261 against a 28,210x peak, so a large share of its reads sit far above target even
-   though the median barely exceeds it. A median-based prediction is only trustworthy
-   where the distribution is tight, which is the same fact §9.2 is about.
+   **The build holds 97.89% of every molecule Colm's pipelines called, against v1's
+   51.96%.** That is the cleanest single statement of what the reconversion bought.
 
-   So **embryo R2's v2 build keeps 99.17% of source records, not 100%.** The earlier claim
-   that it was "exactly lossless" came from reading `0 skipped and 0 dropped` off the
-   metadata — but `skipped` counts min-calls and Pol II-only rejections, `dropped` counts
-   the lane cap, and *neither sees thinning*. Four of its six chromosomes peak above the
-   2,048 target (chrX at 28,210x), so thinning did act: 116,546 molecules, 0.81%. A second
-   instance of this project's recurring failure mode — a counter reading zero because it
-   cannot see the thing being counted.
-2. **This retires the §9.1 degradation, on the strength of the call counts rather than a
-   retention figure.** Pooled SMF calls roughly double, 7.29 G to 14.25 G, and embryo R1's
-   molecule count triples, so the 16 kb full-span depth collapse described there (142x to
-   ~40x, pooling 210x to ~90x) **does not apply to this build**. Two things this is *not*:
-   it is not a re-measurement of depth by window width — §2.2's figures came from
-   `read_stats` passes, not from converted files — and **embryo R1's own retention is not
-   yet measured** (job 591701 is counting its records; R2's equivalent came out at 99.17%,
-   and R1 is thinned harder because its peak is 61,920x). Treat "~99.9% for R1", which
-   earlier passes of this note asserted, as an unmeasured inference until that job reports.
-3. **4,096 lanes is the right cap.** Embryo R1 chrX peaks at **61,920x** local depth, the
+2. **The thinning model predicts v1's loss well on autosomes and badly on chrX.** Expected
+   v1 retention is `target / median_depth` once the median exceeds the target:
+
+   | chrom | R1 median | R1 v1 kept | predicted | R2 median | R2 v1 kept | predicted |
+   |---|---|---|---|---|---|---|
+   | chr2L | 849 | 29.60% | 30.15% | 353 | 70.47% | 72.52% |
+   | chr2R | 858 | 29.26% | 29.84% | 355 | 69.65% | 72.11% |
+   | chr3L | 851 | 29.64% | 30.08% | 354 | 70.48% | 72.32% |
+   | chr3R | 844 | 30.14% | 30.33% | 350 | 71.78% | 73.14% |
+   | chr4 | 887 | 28.62% | 28.86% | 371 | 66.87% | 69.00% |
+   | chrX | **631** | **36.27%** | **40.57%** | **261** | **83.82%** | **98.08%** |
+   | **all** | — | **30.65%** | 31.65% | — | **72.58%** | 76.32% |
+
+   On the autosomes it over-predicts by 0.2-0.6 points (R1) and 1.4-2.5 points (R2) —
+   expected, since thinning uses *local* depth and a median understates how much read mass
+   sits above the target. **On chrX it is out by 4.3 and 14.3 points.** chrX is the most
+   skewed chromosome in both replicates — median 631 against a 61,920x peak in R1, median
+   261 against 28,210x in R2 — so a large share of its reads sit far above target even
+   where the median barely exceeds it. A median-based prediction is only trustworthy where
+   the depth distribution is tight, which is the same fact §9.2 is about. In the current
+   build chrX is correspondingly the worst chromosome in both: 93.46% retained in R1 and
+   95.54% in R2, against 98.7-99.8% on every autosome.
+
+   Two claims this replaces. **Embryo R2's build is not "exactly lossless"** (99.17%): that
+   came from reading `0 skipped and 0 dropped` off the metadata, but `skipped` counts
+   min-calls and Pol II-only rejections, `dropped` counts the lane cap, and *neither sees
+   thinning* — and `dropped` was 3,404 anyway. Four of R2's six chromosomes peak above the
+   2,048 target, so thinning did act: 116,546 molecules, 0.81%. And **embryo R1 retains
+   98.35%, not the "~99.9%" earlier passes of this note asserted** — that figure was an
+   inference from the molecule-count ratio, never a measurement. The direction of both
+   errors is the same: a counter reading zero is evidence only about what that counter
+   counts.
+3. **This retires the §9.1 degradation.** Embryo R1 retains **98.35%** where v1 retained
+   30.65%, so the 16 kb full-span depth collapse described there (142x to ~40x, pooling
+   210x to ~90x) **does not apply to this build**; pooled SMF calls roughly double, 7.29 G
+   to 14.25 G. One thing this is *not*: a re-measurement of depth by training-window width.
+   §2.2's 715x / 378x / 142x came from `read_stats` passes over the raw mBEDs, and 98.35%
+   retention of *molecules* does not mechanically transfer to depth at a given width,
+   because thinning ignores read length while those figures are length-dependent. The
+   loss is small enough that the figures almost certainly survive, but "almost certainly"
+   is the honest word until it is measured on the `.fw` files — see *Open Questions*.
+4. **4,096 lanes is the right cap.** Embryo R1 chrX peaks at **61,920x** local depth, the
    deepest point in the dataset and the source of the ~62,000-lane lossless figure; at
    target 2,048 it converts in 4,096 lanes losing 0.10%. Worst case anywhere is S2 chrX
    at 0.308%.
-4. **Strand splits 49.97-50.22% on every chromosome** of 15.2 M molecules, and
+5. **Strand splits 49.97-50.22% on every chromosome** of 15.2 M molecules, and
    `strand unknown` is **0** across all 23.4 billion calls in both datasets. Inference has
    never once failed or abstained on real data.
 
-chrX is the worst chromosome on retention (87.89%), lane pressure (0.308%) and strand
-mismatch (§8.2) alike. Its median depth is the lowest of the six at 145x while its peak is
-41,241x, so an unusually large share of its reads sit inside hotspots, which is exactly
-where thinning acts.
+**chrX is the worst chromosome everywhere, in all three datasets** — on retention (87.89%
+S2, 93.46% R1, 95.54% R2, against 92.8-100% on the autosomes), on lane pressure (0.308%
+dropped), on the accuracy of the thinning model (bullet 2), and on strand mismatch (§8.2).
+The common cause is skew: its median depth is the lowest of the six in every dataset (145x
+in S2, 631x in R1, 261x in R2) while its peak is among the highest (41,241x, 61,920x,
+28,210x), so an unusually large share of its reads sit inside hotspots, which is exactly
+where thinning acts. **It is also a training chromosome under the §6 split** — worth
+remembering when its molecule counts come in low.
 
 A caution for anyone comparing numbers: **S2 exists in two builds at these settings.** v2
 (job 580710) predates the strand-rejection rule of §8.2; v3 (job 582306) applies it, and
@@ -1397,11 +1441,14 @@ partition before doing so: `htc-el8` had 2,987 jobs pending against `htc-el10`'s
 this ran, and the first submission (591701, `htc-el8`) was cancelled and resubmitted
 rather than waited on.
 
-Two Seneca-specific gotchas for the batch path: a batch script is not a login shell,
-so `~/.local/bin` must be put on `PATH` explicitly for `pixi`; and `NUMBA_CACHE_DIR`
+Three Seneca-specific gotchas for the batch path. A batch script is not a login shell,
+so `~/.local/bin` must be put on `PATH` explicitly for `pixi`. `NUMBA_CACHE_DIR`
 must point at node-local storage, because array tasks starting together otherwise
 compile figwig's kernels into the same shared-filesystem directory and can fail with a
-stale file handle.
+stale file handle. And **`sbatch -o` must name a path on a shared filesystem**: `/tmp` is
+node-local here, so an array pointed at a `/tmp/...` log directory runs, reports
+`COMPLETED`, and leaves nothing behind — the first R1 count (job 591707) was lost exactly
+that way and had to be rerun to `/scratch/diamant/chromsmf/counts/`.
 
 Two environment notes specific to Seneca:
 
@@ -1560,9 +1607,13 @@ Two more from the §7 work:
   and verified, §9.5. 61.2 M molecules, 23.4 billion calls, 13.1 GB.
 - **Re-measuring depth by training-window width on the converted files.** §2.2's 715x /
   378x / 142x and §5's pooled 1,233x / 210x come from `read_stats` passes over the raw
-  mBEDs, not from the `.fw` files. §9.5 establishes retention (~99.9% for embryo R1), which
-  implies those figures survive thinning, but implies is not measures. `figwig_windows.py`
-  reads only `start`/`end` from the molecule tables and would answer it directly.
+  mBEDs, not from the `.fw` files. §9.5 now establishes retention properly — 98.35% for
+  embryo R1, 97.89% across all three datasets, measured against a count of the source
+  records — which makes it very likely those figures survive, but **retention of molecules
+  is not depth at a width**: thinning ignores read length, so a loss concentrated in
+  hotspots could still fall unevenly across widths. The `start`/`end` columns of the
+  molecule tables answer it directly and cheaply; this is the obvious next measurement,
+  and the one place a number in §§2.2/5 could still be wrong for the current build.
 - Whether the `chrUn_*` scaffolds and chr4 are worth keeping at all.
 - For the asymmetric plan: does a sample/cell-type condition token suffice to
   keep the two accessibility landscapes separate, or does the Pol II channel

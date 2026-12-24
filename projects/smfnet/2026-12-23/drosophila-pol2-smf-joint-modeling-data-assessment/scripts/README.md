@@ -123,10 +123,14 @@ Counting mBED records directly is a full decompression pass (12 GB for embryo R2
 
 ```bash
 MBED=/g/krebs/cdoyle/DrosEmbryo_SMF_analysis/SMF_ONT/20260714_WT_embryo_2_3hr_chrSMF_RNAPII_2SP_R1/add_sequencing/merged/DE_SMF/mBED/mBED_methcalls/DE_SMF_WTemb_2_3hr_R1_merged_methcalls_llr_2.0_mot_CG-GC_methFiltered_min_0.05_max_0.95.bed.gz
-sbatch --export=ALL,MBED="$MBED" -p htc-el8 -A krebs --array=0-5 \
-       -o counts/R1_%a.log count_records.sbatch
+mkdir -p /scratch/diamant/chromsmf/counts
+sbatch --export=ALL,MBED="$MBED" -p htc-el10 -A krebs --array=0-5 --mem=4G \
+       -o /scratch/diamant/chromsmf/counts/R1_%a.log count_records.sbatch
 ```
 
-Each task is one `tabix "$MBED" "$CHROM" | wc -l`, 2 GB and well under an hour.
+`-o` must name a **shared** path. `/tmp` is node-local on Seneca, so an array
+pointed at a `/tmp/...` directory reports `COMPLETED` and leaves no output at all.
+
+Each task is one `tabix "$MBED" "$CHROM" | wc -l`, 4 GB and under two minutes.
 Done serially on the login node instead, embryo R2's six chromosomes took about
 eight minutes; R1 is 2.4x the file.
