@@ -52,7 +52,8 @@ to ask Colm.
 
 **Update 2026-12-24: the data is converted** (*Details* §7). A two-channel figwig
 converter is on branch `nd_chromsmf`; all three datasets — S2 two-channel plus both
-embryo SMF replicates, 32.5 M molecules and 14.7 billion calls in 7.7 GB — are built
+embryo SMF replicates, 32.5 M molecules and 14.7 billion calls in 7.7 GB (**the v1
+build; the fourth-pass update below replaces these numbers**) — are built
 and round-trip verified. Building it surfaced one fact about the supplied data that
 the derived tracks could not show: **the SMF and Pol II channels are aligned
 independently, and for 0.26% of shared read IDs they place the molecule somewhere
@@ -160,6 +161,13 @@ while SMF accessibility is strong in both; per-TSS, 29.8% of S2 promoters exceed
 - **Discarding Pol II reads with no SMF partner costs 2.8% of the Pol II methylated
   calls** while dropping 5.0% of the records, because those reads are half the length of
   paired ones. Confirmed on all six chromosomes. **Decision: ignore them.** §9.3.
+- **The storage format is `smfnet-chromsmf-lanes` v1** — three files per chromosome
+  (`.fw` lane-packed calls, `.molecules.npz` table, `.meta.json` provenance), one `uint8`
+  per base holding both channels at `value = smf + 3 * pol2`, **opposite polarity between
+  them**. Two facts are load-bearing for any loader: **`value == 0` means "no molecule"
+  and "molecule, no call" alike**, so a window is uninterpretable without the table's
+  `[start, end)`; and **`has_pol2` is the only thing separating "no Pol II bound" from "no
+  Pol II assay"**. Full spec in §7.1.
 - **Converted data exists and is current:** branch `nd_chromsmf`, `value = smf + 3 * pol2`
   per base, **61.2 M molecules / 23.4 billion calls / 13.1 GB** under
   `/scratch/diamant/chromsmf/`, 18 of 18 chromosomes round-trip verified. Use
@@ -622,36 +630,163 @@ unchanged to the embryo data if we return to it.
 
 *Added 2026-12-24.* The data is now converted. Branch
 [`nd_chromsmf`](https://github.com/kundajelab/SMFNet-dev/tree/nd_chromsmf) off
-`nd_condition`, six commits, in `data_preparation/chromSMF/`. This resolves the
-"which branch" and "where to stage output" questions below.
+`nd_condition`, 15 commits through `a3033f0`, in `data_preparation/chromSMF/` with
+43 tests in `tests/test_chromsmf_figwig.py`. This resolves the "which branch" and
+"where to stage output" questions below.
 
-### 7.1 Encoding and layout
+### 7.1 The `smfnet-chromsmf-lanes` format, in full
+
+*Expanded 2026-12-24.* Converting one chromosome writes **three files** side by side,
+and all three matter:
+
+| file | what it is |
+|---|---|
+| `<chrom>.fw` | the calls, as a figwig file: one `uint8` track per lane |
+| `<chrom>.molecules.npz` | the molecule table — where each molecule sits and which lane holds it |
+| `<chrom>.meta.json` | the table's metadata as a readable sidecar, plus the full command line |
+
+The writer is `LaneWriter` in `data_preparation/chromSMF/chromsmf_figwig.py`; the layout
+string recorded in every file is `smfnet-chromsmf-lanes`, version 1.
+
+#### Lane packing
+
+Molecules are packed into **lanes** — the rows of a genome browser's pileup. Each
+molecule takes the lowest-numbered lane whose previous occupant has already ended by its
+start, so the lane count a chromosome needs is its **maximum depth**, not its molecule
+count. The figwig file is therefore one `uint8` track per lane, named `lane0 …
+lane{n-1}`, each the full length of the chromosome and mostly zero.
+
+Three consequences are worth stating plainly, because each is a way to misread the file:
+
+- **A lane is not a read group.** Lane 7 holds thousands of unrelated molecules at
+  different loci along the chromosome. Nothing links two molecules sharing a lane, and
+  nothing keeps a molecule's neighbours in the pileup stable from one window to the next.
+  Molecules are identified only through the table.
+- **`value == 0` is ambiguous**: it means "no molecule here" and "a molecule with no call
+  here" alike. A window cannot be interpreted without the table — the table's
+  `[start, end)` is the only thing separating *outside the read* from *inside the read,
+  no call*.
+- **Depth past the cap is dropped, not wrapped.** `--max-lanes` is hard: a molecule
+  arriving when every lane is busy is discarded and counted in `n_dropped` (§9.5 has the
+  rates; worst case anywhere is 0.308%).
+
+#### The value encoding
 
 One `uint8` per base per molecule holds both channels: **`value = smf + 3 * pol2`**,
-range 0-8, decoded as `(value % 3, value // 3)`. Per channel, 0 is "no call or no
-molecule", and then:
+range 0-8, decoded as `(value % 3, value // 3)` — `decode()` in the module. Per channel:
 
-| | 1 | 2 |
+| code | SMF channel | Pol II channel |
 |---|---|---|
-| SMF | accessible (`m`) | protected (`u`) |
-| Pol II | no Pol II (`u`) | Pol II present (`m`) |
+| 0 | no call, or no molecule | no call, or no molecule |
+| 1 | accessible (mBED `m`) | no Pol II (mBED `u`) |
+| 2 | protected (mBED `u`) | Pol II present (mBED `m`) |
+
+which gives this table of lane values:
+
+| value | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|---|
+| SMF | — | open | closed | — | open | closed | — | open | closed |
+| Pol II | — | — | — | absent | absent | absent | **present** | **present** | **present** |
 
 **The two channels have opposite polarity**, and this is the single most dangerous
 thing in the format: SMF methylated means *accessible*, DiMeLo methylated means
-*protein occupied*. The mapping tables are therefore written out explicitly
-(`SMF_FROM_MBED`, `POL2_FROM_MBED`) rather than shared, and asserted against each
-other in the tests.
+*protein occupied*. The mapping arrays are therefore written out separately —
+`SMF_FROM_MBED = [0, 1, 2, 0]` and `POL2_FROM_MBED = [0, 2, 1, 0]`, both indexed by the
+mBED state (`0` none, `1` `m`, `2` `u`, `3` `x`) — rather than shared, and asserted
+against each other in the tests. Uncertain (`x`) calls become no call in both channels.
+**Code minus one is the SMFNet call** in either channel, matching the fiberseq layout:
+`-1` no call, `0` accessible / no Pol II, `1` protected / Pol II present.
 
-Output is `<chrom>.fw` plus `<chrom>.molecules.npz` (layout `smfnet-chromsmf-lanes`
-v1), the molecule table carrying `start, end, lane, reverse, has_smf, has_pol2,
-read_id`. `has_pol2` is what lets an SMF-only sample sit in the same pooled set — see
-§5. `figwig_windows.py` reads only `start`/`end` from these tables, so the existing
-region-selection step runs against them unchanged.
+#### The molecule table
 
-Depth thinning (`--target-depth`, default 256) hashes the read ID and accepts with
-probability set from local depth on a 128 bp grid, so the decision is stable across runs
-and identical for both channels of a molecule. It is taken *before* the call string is
-decoded, which is most of the per-record cost.
+`np.load("<chrom>.molecules.npz")` yields seven parallel arrays, one row per molecule
+written, **sorted by `start`** (stable sort), plus the metadata blob:
+
+| key | dtype | meaning |
+|---|---|---|
+| `start`, `end` | `int64` | the molecule's span, half-open, in **raw dm6 coordinates** |
+| `lane` | `int16` | which track of the `.fw` holds it — hence the 32,767-lane ceiling |
+| `reverse` | `bool` | true if the molecule was sequenced on the minus strand (§8) |
+| `has_smf`, `has_pol2` | `bool` | which channels this molecule actually carries |
+| `read_id` | `S36` | the mBED read ID (a UUID); **not unique within a file**, see §7.4 |
+| `metadata` | JSON in a `str` scalar | the dict below |
+
+Two of these columns carry the load for everything else in this note:
+
+- **`has_pol2` is what lets an SMF-only sample sit in the same pooled set** (§5). It is
+  false for every molecule of both embryo replicates, and false for the 0.73% of S2
+  molecules whose Pol II partner was absent or rejected. A loader **must mask the Pol II
+  channel for those molecules rather than read their zeros as "no Pol II bound"** —
+  nothing in the `.fw` itself distinguishes the two, since both are code 0.
+- **`reverse` is the molecule's true strand, and the coordinates are left as the mBED
+  had them.** The file is deliberately *not* canonicalised; flipping to `+` orientation
+  is the loader's job (§8.2, Option A).
+
+`metadata` carries the layout and channel description, every setting the run used
+(`smf_mbed`, `pol2_mbed`, `keep_unmatched`, `target_depth`, `salt`, `max_lanes`), the
+full `command` line, and the counts: `n_molecules`, `n_dropped`, `n_lanes`,
+`chrom_length`, `n_smf_calls`, `n_pol2_calls`, `n_with_smf`, `n_with_pol2`, and the
+per-class pairing tallies `both`, `smf_only`, `pol2_only`, `skipped`, `span_mismatch`,
+`disjoint`, `minus_strand`, `strand_unknown`, `strand_mismatch`, `duplicate_read_id`.
+`<chrom>.meta.json` is this same dict, so a conversion can be audited — including which
+mBEDs and which flags produced it — without loading the table at all. Every per-chromosome
+figure in §9.5 was read from these sidecars rather than re-derived.
+
+The table is not a rounding error on disk: `np.savez` is uncompressed and `read_id` is
+fixed-width 36-byte ASCII, 63% of the table's bytes, so the tables are **3.3 GB of the
+13.1 GB build** and 1.7 GB of embryo R1 alone. Compressing them or dropping `read_id`
+after verification would be an easy win if space ever matters; it does not today.
+
+#### Reading it back
+
+One molecule is three lines, and this is exactly what `verify_chromsmf_figwig.py` does:
+
+```python
+with np.load(table_path(path)) as t:
+    start, end, lane = int(t["start"][i]), int(t["end"][i]), int(t["lane"][i])
+values = FigWigReader(path).read(chrom, [start], end - start, tracks=[lane]).reshape(-1)
+smf_code, pol2_code = decode(values)
+```
+
+A *window* instead means reading all lanes over `[start, start + width)` and using the
+table to find which rows overlap it. `figwig_windows.py` reads only `start`/`end` from
+these tables, so the existing region-selection step runs against them unchanged.
+
+#### Container parameters, and what differs from the fiberseq layout
+
+The figwig container uses a **4,096-base tile with 32 lanes per group**, rather than
+figwig's default 16,384-base tile, which reads a 2 kb window of 32 molecules about 2x
+faster. Calls are written in blocks of `64 x 4096 = 262,144` bases as molecules pass out
+of scope. Input must arrive sorted by start to within `REORDER_SLACK = 100,000` bases,
+and nothing appears at the output path unless the writer's context manager exits
+cleanly — a failed conversion leaves no half-written file to mistake for a good one.
+
+This follows `data_preparation/fiberseq/calls_figwig.py` (layout `smfnet-lanes`)
+deliberately, so the downstream tooling is shared. Three things differ:
+
+1. **Two channels in one byte** instead of one call per byte — the whole point.
+2. **`has_smf` / `has_pol2`** replace fiberseq's `haplotype` column, because the relevant
+   per-molecule fact here is which assay the molecule carries.
+3. **`reverse` is populated** rather than written `False` throughout (§8.2). The v1 files
+   in §7.2 predate this and have it `False` everywhere, which is a lie, not a default.
+
+One trap for anyone reading the code: the module-level `MAX_LANES` is still 512, as in
+the fiberseq writer. The 4,096 of the current build comes from the CLI's `--max-lanes`,
+which every run passes explicitly — see the §9.4 mistake for what happens when a default
+gets repeated in two places.
+
+#### Depth thinning
+
+`--target-depth` (now **2,048**; it was 256 for the v1 files) hashes the read ID with
+blake2b and accepts the molecule with probability `target / local_depth`, local depth
+taken from a 128 bp grid built in a prior pass over the SMF mBED. The decision is
+therefore **stable across runs and identical for both channels of a molecule**, and it is
+taken *before* the call string is decoded, which is most of the per-record cost.
+
+Thinned molecules are never yielded, which has a consequence that matters for reading
+§9.5: **they reach no counter.** `n_molecules + n_dropped` equals the source record total
+only on a chromosome where no site exceeds the target. §9 is the story of choosing this
+number, and getting it wrong twice.
 
 > **Superseded — see §9.** This section originally claimed thinning "is not optional",
 > on an early measurement that 512 lanes lose 98-99% of molecules without it. That
@@ -664,22 +799,43 @@ decoded, which is most of the per-record cost.
 
 ### 7.2 Converted output
 
-All verified by round-trip against the source mBEDs (`verify_chromsmf_figwig.py`),
-under `/scratch/diamant/chromsmf/`:
+**This is the build to train on.** All eighteen chromosome-dataset pairs round-trip
+verified against the source mBEDs with `verify_chromsmf_figwig.py`, under
+`/scratch/diamant/chromsmf/`, converted at `--target-depth 2048 --max-lanes 4096` with
+strand recorded and strand-disagreeing pairs rejected:
+
+| sample | directory | molecules | with Pol II | SMF calls | Pol II calls | `.fw` | `.npz` |
+|---|---|---|---|---|---|---|---|
+| S2 DMSO (two-channel) | `v3_S2_DMSO` | 15,233,174 | 15,121,848 (99.27%) | 2,761,074,485 | 9,165,979,914 | 4.8 GB | 829 MB |
+| embryo 2-3hr R1 (SMF only) | `v2_embryo_R1` | 31,625,036 | 0 | 8,076,138,281 | — | 3.5 GB | 1.7 GB |
+| embryo 2-3hr R2 (SMF only) | `v2_embryo_R2` | 14,320,968 | 0 | 3,408,227,687 | — | 1.5 GB | 779 MB |
+| **total** | | **61,179,178** | | **14,245,440,453** | **9,165,979,914** | **9.8 GB** | **3.3 GB** |
+
+**61.2 M molecules and 23.4 billion calls in 13.1 GB**, taken from the `.meta.json`
+sidecars. Per chromosome, and against v1, see §9.5. Molecules dropped past the 4,096-lane
+cap total 21,650 across all three datasets (0.035%). Note that the Pol II channel is
+carried by 99.27% of S2 molecules and by none of the embryo's — which is the asymmetry
+§5's training plan is built on, made explicit per molecule rather than per file.
+
+The directory names are an artifact of how the reconversion went, not a versioning
+scheme: `v2_*` was the first run at the new settings, and S2 was then rebuilt as `v3_*`
+when the strand-rejection rule of §8.2 was adopted. **`v2_S2_DMSO` is still on disk and
+is not the one to use** — see the caution at the end of §9.5.
+
+#### The superseded v1 files
 
 | sample | molecules | paired | SMF calls | Pol II calls | size |
 |---|---|---|---|---|---|
-| S2 DMSO (two-channel) | 12,136,486 | 99.71% | 2,240,330,098 | 7,384,907,163 | 4.51 GB |
-| embryo 2-3hr R1 (SMF only) | 9,856,756 | — | 2,534,649,000 | — | 1.61 GB |
-| embryo 2-3hr R2 (SMF only) | 10,481,116 | — | 2,517,784,388 | — | 1.62 GB |
+| S2 DMSO (two-channel) | 12,136,486 | 99.71% | 2,240,330,098 | 7,384,907,163 | 4.6 GB |
+| embryo 2-3hr R1 (SMF only) | 9,856,756 | — | 2,534,649,000 | — | 1.7 GB |
+| embryo 2-3hr R2 (SMF only) | 10,481,116 | — | 2,517,784,388 | — | 1.7 GB |
 
-32.5 M molecules and 14.7 billion calls in 7.7 GB, which is small enough that the
-`/scratch`-vs-home question is moot.
-
-**These are the v1 files** — 512 lanes, thinned to 256x, `reverse` written `False`
-throughout — superseded as a training input by §8.2 and §9.4 but kept on disk as a
-fallback and for diffing against the v2 build. They are reproducible in ~2.7 CPU-hours,
-so nothing here is precious.
+32.5 M molecules and 14.7 billion calls in 8.0 GB, in `S2_DMSO`,
+`embryo_2_3hr_R1_smf` and `embryo_2_3hr_R2_smf`. **512 lanes, thinned to 256x, `reverse`
+written `False` throughout** — superseded as a training input by §8.2 and §9.4 but kept
+on disk as a fallback and for diffing against the current build. They are reproducible in
+~2.7 CPU-hours, so nothing here is precious. The whole set is 21 GB including both
+builds, which is small enough that the `/scratch`-vs-home question is moot either way.
 
 ### 7.3 The two channels are aligned separately, and 0.26% disagree about where the read is
 
@@ -1076,27 +1232,58 @@ chromosome round-trip verifies. S2, per chromosome:
 
 And across datasets, against the v1 build:
 
-| dataset | median local depth | v1 molecules | v2/v3 molecules | gain | SMF calls | size |
-|---|---|---|---|---|---|---|
-| S2 DMSO | 145-299 | 12,136,486 | 15,233,174 | 1.26x | 2.76 G | 5.6 GB |
-| embryo R1 | 631-887 | 9,856,756 | **31,625,036** | **3.21x** | 8.08 G | 5.2 GB |
-| embryo R2 | 261-371 | 10,481,116 | 14,320,968 | 1.37x | 3.41 G | 2.3 GB |
-| **all** | — | **32,474,358** | **61,179,178** | **1.88x** | **14.25 G** | **13.1 GB** |
+| dataset | median local depth | v1 molecules | v2/v3 molecules | gain | SMF calls | Pol II calls | size |
+|---|---|---|---|---|---|---|---|
+| S2 DMSO | 145-299 | 12,136,486 | 15,233,174 | 1.26x | 2,761,074,485 | 9,165,979,914 | 5.6 GB |
+| embryo R1 | 631-887 | 9,856,756 | **31,625,036** | **3.21x** | 8,076,138,281 | — | 5.2 GB |
+| embryo R2 | 261-371 | 10,481,116 | 14,320,968 | 1.37x | 3,408,227,687 | — | 2.3 GB |
+| **all** | — | **32,474,358** | **61,179,178** | **1.88x** | **14,245,440,453** | **9,165,979,914** | **13.1 GB** |
 
 **23.4 billion calls against v1's 14.7 billion, for 13.1 GB against 8.0 GB.** Four things
 in this worth keeping:
 
-1. **The gain tracks median depth, exactly as the thinning model predicts.** Expected v1
-   retention is `target / median_depth` once the median exceeds the target: embryo R1
-   gives 256/849 = 30.2% against 30.0% measured, embryo R2 gives 256/353 = 72.5% against
-   70.8%. Embryo R2's v2 run has **0 skipped and 0 dropped**, so it is exactly lossless
-   and its molecule count is the true record total — which is what makes that
-   back-calculation a check rather than a circularity.
-2. **This retires the §9.1 degradation.** Embryo R1 now retains ~99.9% rather than ~30%,
-   so the 16 kb full-span depth collapse described there (142x to ~40x, pooling 210x to
-   ~90x) **does not apply to this build**. Pooled SMF calls roughly double, 7.29 G to
-   14.25 G. Note this is a retention measurement, not a re-measurement of depth by window
-   width — §2.2's figures came from `read_stats` passes, not from converted files.
+1. **Retention is now measured against the source, not inferred.** This bullet previously
+   back-calculated it from the molecule counts, which is wrong twice over: the `v2/v3
+   molecules` column is not the source record total, because **thinned molecules reach no
+   counter** (§7.1), and the two figures it quoted were chr2L's, not the dataset's. The
+   denominator has to come from counting mBED records directly. Done for **embryo R2** —
+   six serial `tabix | wc -l` passes over the 12 GB mBED, about eight minutes — against a
+   prediction of `target / median_depth`:
+
+   | chrom | median depth | source records | v1 kept | predicted | v2 kept |
+   |---|---|---|---|---|---|
+   | chr2L | 353 | 2,624,710 | 70.47% | 72.52% | 99.57% |
+   | chr2R | 355 | 2,860,885 | 69.65% | 72.11% | 99.83% |
+   | chr3L | 354 | 3,116,640 | 70.48% | 72.32% | 99.77% |
+   | chr3R | 350 | 3,540,879 | 71.78% | 73.14% | 99.99% |
+   | chr4 | 371 | 148,017 | 66.87% | 69.00% | 99.95% |
+   | chrX | 261 | 2,149,787 | **83.82%** | **98.08%** | **95.54%** |
+   | **all** | — | **14,440,918** | **72.58%** | 76.32% | **99.17%** |
+
+   The model holds on the autosomes, over-predicting v1 retention by a consistent 1.4-2.5
+   points — expected, since thinning uses *local* depth and the median understates how
+   much mass sits above the target. **On chrX it is out by 14 points** (98.1% predicted,
+   83.8% actual), because chrX's depth distribution is the most skewed of the six: median
+   261 against a 28,210x peak, so a large share of its reads sit far above target even
+   though the median barely exceeds it. A median-based prediction is only trustworthy
+   where the distribution is tight, which is the same fact §9.2 is about.
+
+   So **embryo R2's v2 build keeps 99.17% of source records, not 100%.** The earlier claim
+   that it was "exactly lossless" came from reading `0 skipped and 0 dropped` off the
+   metadata — but `skipped` counts min-calls and Pol II-only rejections, `dropped` counts
+   the lane cap, and *neither sees thinning*. Four of its six chromosomes peak above the
+   2,048 target (chrX at 28,210x), so thinning did act: 116,546 molecules, 0.81%. A second
+   instance of this project's recurring failure mode — a counter reading zero because it
+   cannot see the thing being counted.
+2. **This retires the §9.1 degradation, on the strength of the call counts rather than a
+   retention figure.** Pooled SMF calls roughly double, 7.29 G to 14.25 G, and embryo R1's
+   molecule count triples, so the 16 kb full-span depth collapse described there (142x to
+   ~40x, pooling 210x to ~90x) **does not apply to this build**. Two things this is *not*:
+   it is not a re-measurement of depth by window width — §2.2's figures came from
+   `read_stats` passes, not from converted files — and **embryo R1's own retention is not
+   yet measured** (job 591701 is counting its records; R2's equivalent came out at 99.17%,
+   and R1 is thinned harder because its peak is 61,920x). Treat "~99.9% for R1", which
+   earlier passes of this note asserted, as an unmeasured inference until that job reports.
 3. **4,096 lanes is the right cap.** Embryo R1 chrX peaks at **61,920x** local depth, the
    deepest point in the dataset and the source of the ~62,000-lane lossless figure; at
    target 2,048 it converts in 4,096 lanes losing 0.10%. Worst case anywhere is S2 chrX
@@ -1184,7 +1371,31 @@ and six tasks started within minutes of `scontrol update jobid=<id> TimeLimit=01
 The per-chromosome tables in §9.5 come from a small log parser kept with the session
 scratch, which reads the settings header, the `wrote` line's counters, and the verifier's
 verdict, and refuses to call a chromosome good unless both `OK: every sampled call
-round-trips` and `DONE` are present.
+round-trips` and `DONE` are present. The same numbers are in the `.meta.json` sidecars
+and can be read without the logs:
+
+```bash
+python - <<'PY'
+import glob, json
+for f in sorted(glob.glob("/scratch/diamant/chromsmf/v3_S2_DMSO/*.meta.json")):
+    m = json.load(open(f))
+    print(m["chrom"], m["n_molecules"], m["n_dropped"], m["n_lanes"],
+          m["n_smf_calls"], m["n_pol2_calls"], m["target_depth"])
+PY
+```
+
+Checking the **source** record total per chromosome — the denominator the retention
+figures in §9.5 need, and which no counter in the converter produces, because thinned
+molecules are discarded before they reach one — means counting mBED lines directly. That
+is a full decompression pass (12 GB for embryo R2, 29 GB for R1), so it goes to Slurm as
+one task per chromosome;
+[`count_records.sbatch`](drosophila-pol2-smf-joint-modeling-data-assessment/scripts/count_records.sbatch)
+is six lines around `tabix "$MBED" "$CHROM" | wc -l`, submitted as job **591707** for
+embryo R1. Embryo R2's counts were taken the slow way first, as six serial `tabix` streams
+on the login node, which took about eight minutes — submit the array instead. Check the
+partition before doing so: `htc-el8` had 2,987 jobs pending against `htc-el10`'s 140 when
+this ran, and the first submission (591701, `htc-el8`) was cancelled and resubmitted
+rather than waited on.
 
 Two Seneca-specific gotchas for the batch path: a batch script is not a login shell,
 so `~/.local/bin` must be put on `PATH` explicitly for `pixi`; and `NUMBA_CACHE_DIR`
@@ -1251,6 +1462,22 @@ Two more from the §7 work:
   spotted. The sbatch now passes each flag only when the submitter sets one. **Defaults
   belong in exactly one place**; a wrapper that repeats them is a second source of truth
   that no test compares against the first.
+- **Calling a build lossless on the strength of counters that cannot see the loss.** The
+  previous pass of §9.5 read `0 skipped and 0 dropped` off embryo R2's metadata and
+  concluded the conversion was exactly lossless, making its molecule count the source
+  record total and the basis of a retention check. But `skipped` counts min-calls and Pol
+  II-only rejections and `dropped` counts the lane cap, while **depth thinning discards
+  molecules before any counter sees them** — and `dropped` was not even zero (3,404). The
+  real figure, measured by counting mBED records, is 99.17%. Two lessons, both already
+  written elsewhere in this list and both re-learned anyway: a counter reading zero is
+  evidence only about what that counter counts, and a denominator that comes from the same
+  program as the numerator is not a check. **Where a pipeline discards input silently, the
+  only honest denominator is a count of the input.**
+- **Quoting one chromosome's number as the dataset's.** The same bullet gave embryo R1 and
+  R2 retention as "30.0%" and "70.8%", which were chr2L's ratios, in a sentence about the
+  datasets. Genome-wide R2 is 72.58%. The error was invisible because chr2L is the first
+  log in the directory and the numbers were plausible — per-chromosome figures and
+  dataset figures should never be written in the same units without saying which is which.
 - **Retyping a path instead of copying it from the previous run's log.** Embryo R1's SMF
   mBED sits under an extra `mBED_methcalls/` level that the derived tracks beside it do
   not have, and R2's path has neither that level nor R1's `add_sequencing/merged`. The
@@ -1311,9 +1538,12 @@ Two more from the §7 work:
 - **QC asymmetry** between `methFiltered` SMF and `methUnfiltered` Pol II — whether
   to impose a matched filter so the shared-molecule set is consistent.
 - ~~**Where to stage converted output.**~~ **Resolved:** `/scratch/diamant/chromsmf/`,
-  and the question turned out not to matter — all three datasets together are 7.7 GB,
-  which fits in home's headroom if `/scratch` is ever purged. Re-converting is ~2.7
-  CPU-hours, so the `.fw` files are reproducible rather than precious.
+  and the question turned out not to matter — the current build is 13.1 GB and 21 GB with
+  the superseded v1 files still beside it, which fits in home's headroom if `/scratch` is
+  ever purged. Re-converting is ~2.6 CPU-hours, so the files are reproducible rather than
+  precious. Worth knowing if space ever does bind: **3.3 GB of the 13.1 is the molecule
+  tables**, which are uncompressed `np.savez` with a fixed-width 36-byte `read_id` per
+  molecule (§7.1).
 - ~~**Whether to keep Pol II-only reads.**~~ **Resolved: ignore them**, and confirmed on
   all six chromosomes (job 577849). They are 4.74% of Pol II records but only 2.57% of
   methylated calls, because they average 1,077-1,285 bp against ~2,500 bp, and their
