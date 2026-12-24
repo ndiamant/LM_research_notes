@@ -556,7 +556,7 @@ discussing input/output encoding changes first):
   calls train poorly; it is cheap to materialise from the same TSV — but the S2
   TSV must first be regenerated.
 - Expect to need **per-channel loss weighting**: the Pol II channel has 3.3x more
-  sites per bp than SMF and a ~50x lower positive rate.
+  sites per bp than SMF and a ~15x lower positive rate (0.024 vs 0.368 in S2).
 
 ## 5. Asymmetric training: SMF on both datasets, Pol II on S2 only
 
@@ -788,10 +788,8 @@ deliberately, so the downstream tooling is shared. Three things differ:
 3. **`reverse` is populated** rather than written `False` throughout (§8.2). The v1 files
    in §7.2 predate this and have it `False` everywhere, which is a lie, not a default.
 
-One trap for anyone reading the code: the module-level `MAX_LANES` is still 512, as in
-the fiberseq writer. The 4,096 of the current build comes from the CLI's `--max-lanes`,
-which every run passes explicitly — see the §9.4 mistake for what happens when a default
-gets repeated in two places.
+`MAX_LANES` in `chromsmf_figwig.py` and `--max-lanes` in `chromsmf_to_figwig.py` both
+default to 4,096 (single source of truth).
 
 #### Depth thinning
 
@@ -806,14 +804,13 @@ Thinned molecules are never yielded, which has a consequence that matters for re
 only on a chromosome where no site exceeds the target. §9 is the story of choosing this
 number, and getting it wrong twice.
 
-> **Superseded — see §9.** This section originally claimed thinning "is not optional",
-> on an early measurement that 512 lanes lose 98-99% of molecules without it. That
-> measurement does not reproduce: the real figure on S2 chr4 is **7.0%**, and at 4,096
-> lanes it is **zero**, for 3 MB more on disk. Thinning to 256 therefore *discards more
-> data than raising the lane cap would* (113,165 molecules kept against 143,478), and
-> the converted datasets in §7.2 are thinned for a reason that does not hold. The
-> numbers in §7.2 stand as a description of what was built; they are not the right
-> settings.
+> **Historical note — see §9.** An earlier draft claimed 512 lanes would "drop 99%" of
+> molecules without thinning; that conflated *fraction of embryo R1 molecules at a locus
+> with depth > 512* (98-99% because embryo R1 median depth is ~850x) with *fraction
+> dropped* (~43% on embryo R1, and only 7.0% on S2 chr4, falling to 0% at 4,096 lanes for
+> 3 MB more on disk). Thinning to 256 therefore discarded far more data than raising the
+> lane cap would (the superseded v1 build below), and the current build uses 2,048 / 4,096
+> as a hotspot-only backstop.
 
 ### 7.2 Converted output
 
@@ -1035,10 +1032,15 @@ The two halves of this are separable, and separating them is the whole of the an
 exactly the shortcut that would miss a chimeric record). Mixed-strand records would be
 rejected; none exist. Both channels' strands are inferred independently and compared.
 
-**The loader canonicalises.** At sampling time every molecule is presented in `+`
-orientation — a `-` molecule and its window are reverse-complemented on the way out —
-so the model only ever sees SMF on `C`-in-`CG|GC` and Pol II on `A`. This is **Option A**,
-and it is preferred over carrying mixed strands through the model because:
+**The loader canonicalises per window orientation.** Because all `reads_per_region` in
+one item share a single DNA sequence `[B, 4, L]`, canonicalisation operates at the
+**item/orientation level** (not by flipping individual `-` reads against a forward DNA
+window): a forward item (`rc = False`) draws only `+` molecules (`~reverse`), and an RC
+item (`rc = True`, 50% in training) takes `rc(dna)`, draws only `-` molecules (`reverse`),
+and plain-flips their call arrays along `L`. Validation/evaluation scores both
+orientations per region. The model therefore only ever sees SMF on `C`-in-`CG|GC` and
+Pol II on `A`. This is **Option A**, and it is preferred over carrying mixed strands
+through the model because:
 
 - the eligible-site mask stays a function of sequence alone, so `get_valid_mask` needs
   one new rule (`a`, for Pol II) rather than a strand argument threaded through it;
@@ -1228,10 +1230,10 @@ degrades gracefully instead of letting the cap truncate.
 
 The justification is how little read mass sits above 2,048x:
 
-| target | embryo R1 reads above | sites above | S2 reads above | sites above |
+| target | embryo R1 loss / reads above | sites above | S2 loss / reads above | sites above |
 |---|---|---|---|---|
-| 256 (old default) | ~24% | — | ~70% | — |
-| **2,048** | **1.531%** | 0.354% | **3.231%** | 0.220% |
+| 256 (old default) | **69.3% lost** (~99% above) | — | **23.7% lost** | — |
+| **2,048** | **1.65% lost** (1.531% above) | 0.354% | **4.19% lost** (3.231% above) | 0.220% |
 
 So the new target touches 1.5-3.2% of reads over 0.2-0.4% of sites — against a default
 that was reshaping the majority of the data. And 4,096 lanes is both lossless on chr4
@@ -1555,12 +1557,14 @@ Two more from the §7 work:
   Ask Colm, or re-run `m6A_HMM_discrete_v11_fast_sharded.py` ourselves.
 - ~~**Which branch to build on.**~~ **Resolved:** `nd_chromsmf`, off `nd_condition`.
 - ~~**Per-strand masks and one-strand-per-read sampling.**~~ **Resolved: Option A**
-  (§8.2) — store raw coordinates plus a true `reverse` flag, canonicalise every molecule
-  to `+` at sampling time. The per-strand methylation rates differ by 1-2%, so nothing is
-  lost. Eligible sites stay a function of sequence alone; what remains is implementation:
-  an `a` target rule for the Pol II channel, per-molecule RC in `FigwigSMFDataset` (a
-  plain flip, *not* `reverse_complement_dna_and_smf`), and strand-aware region selection
-  in `figwig_windows.py`. **Not started — gated on sign-off per `AGENTS.md`.**
+  (§8.2) — store raw coordinates plus a true `reverse` flag, canonicalise per window
+  orientation in the loader (forward `dna` + `+` reads only, or `rc(dna)` + flipped `-`
+  reads only; eval runs both orientations). The per-strand methylation rates differ by
+  1-2%, so nothing is lost. Eligible sites stay a function of sequence alone; what
+  remains is implementation: an `a` target rule for the Pol II channel, strand-filtered
+  item orientation in `FigwigSMFDataset` (a plain flip, *not*
+  `reverse_complement_dna_and_smf`), and per-strand depth checks in region selection.
+  **Not started — gated on sign-off per `AGENTS.md`.**
 - ~~**Whether strand disagreement should reject a pairing.**~~ **Resolved: yes** (§8.2),
   on the full six-chromosome count — 388 of 15.2 M S2 molecules (0.0025%), and the check
   is measurably independent of span overlap rather than merely argued to be, since 50 of
