@@ -112,3 +112,25 @@ Watch the genome constant: the six usable chromosomes sum to **133,880,608 bp**
 (chr2L 23,513,712 + chr2R 25,286,936 + chr3L 28,110,227 + chr3R 32,079,331 +
 chr4 1,348,131 + chrX 23,542,271). A first run of this used 134,880,608 and
 understated every depth by 0.75%.
+
+## 9. Source record counts per chromosome (`count_records.sbatch`)
+
+The retention figures in the note's §9.5 need a denominator the converter cannot
+supply: molecules rejected by depth thinning are discarded before they reach any
+counter, so `n_molecules + n_dropped` from a `.meta.json` undercounts the source.
+Counting mBED records directly is a full decompression pass (12 GB for embryo R2,
+29 GB for R1), so run it as one array task per chromosome:
+
+```bash
+MBED=/g/krebs/cdoyle/DrosEmbryo_SMF_analysis/SMF_ONT/20260714_WT_embryo_2_3hr_chrSMF_RNAPII_2SP_R1/add_sequencing/merged/DE_SMF/mBED/mBED_methcalls/DE_SMF_WTemb_2_3hr_R1_merged_methcalls_llr_2.0_mot_CG-GC_methFiltered_min_0.05_max_0.95.bed.gz
+mkdir -p /scratch/diamant/chromsmf/counts
+sbatch --export=ALL,MBED="$MBED" -p htc-el10 -A krebs --array=0-5 --mem=4G \
+       -o /scratch/diamant/chromsmf/counts/R1_%a.log count_records.sbatch
+```
+
+`-o` must name a **shared** path. `/tmp` is node-local on Seneca, so an array
+pointed at a `/tmp/...` directory reports `COMPLETED` and leaves no output at all.
+
+Each task is one `tabix "$MBED" "$CHROM" | wc -l`, 4 GB and under two minutes.
+Done serially on the login node instead, embryo R2's six chromosomes took about
+eight minutes; R1 is 2.4x the file.
