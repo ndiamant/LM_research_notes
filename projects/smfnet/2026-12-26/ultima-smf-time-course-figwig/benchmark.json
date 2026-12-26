@@ -1,0 +1,19 @@
+{
+  "molecules": 5686128,
+  "libraries_with_reads": 144,
+  "depth_percentiles_0_50_95_99_100": [
+    0.0,
+    1411.0,
+    1813.0,
+    2017.0,
+    2438.0
+  ],
+  "mean_depth": 1385.775173,
+  "sizes": {
+    "chr21.fw": 168986233,
+    "chr21.molecules.bin": 68233536,
+    "samples.tsv": 28368,
+    "chr21.meta.json": 415
+  },
+  "pilot_matching_rows": 59378
+}
