@@ -446,12 +446,18 @@ CONDA_OVERRIDE_CUDA=12 pixi run -e cpu python \
 
 # Open Questions
 
-- **AlphaGenome encoder.** The recipe calls for `dna_encoder_type=alphagenome` and
-  there are no weights on Seneca, so Exp 0 ran `cnn`. At under 5 h per run a
-  comparison is cheap. Unresolved: whether to source the weights and run Exp 1.
-- **`pol2_loss_weight`.** At 1.0 the gradient is SMF-dominated (0.272 vs 0.033). Raising
-  it to ~4–8 is a one-line, five-hour experiment aimed at the weaker channel. Whether
-  that improves the Pol II channel or just trades SMF loss for it is untested.
+- **AlphaGenome encoder.** *(Partly answered — see
+  [the follow-up note](chromsmf-pol2-weighting-alphagenome-ablation-and-generated-reads.md), §3-4.)*
+  The weights were sourced and Exp 2 ran the controlled swap: worse on all six logged
+  metrics by under 1% relative. But those are all mask-rate-averaged likelihoods, which
+  the [mESC note](../2026-10-29/frozen-alphagenome-encoder.md) shows are insensitive to
+  the DNA encoder, so the sampled-profile comparison that would decide it is still
+  unrun. Also still open: unfreezing the trunk.
+- **`pol2_loss_weight`.** *(Answered — see
+  [the follow-up note](chromsmf-pol2-weighting-alphagenome-ablation-and-generated-reads.md), §2.)*
+  Exp 1 ran it at 8.0 and it did **neither**: `loss_pol2` 0.03238 vs 0.03274 and
+  `loss_smf` 0.27288 vs 0.27202. The Pol II channel's floor is not set by its weight in
+  the objective.
 - **Would more epochs help?** `lift_smf_given_pol2` was still rising at epoch 99 while
   `val/loss` had flattened, so `val/loss` is the wrong early-stopping criterion for the
   thing we care about. No run yet goes past 100.
