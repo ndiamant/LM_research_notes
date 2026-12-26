@@ -26,8 +26,9 @@ tags:
 Two ablations against the Exp 0 baseline, plus polarity verification and a direct look
 at generated reads — which produced the most useful finding of the session.
 
-Upweighting the Pol II loss term 8x **does not improve the Pol II channel**: a dead end,
-and informative as one. Replacing the task-trained CNN DNA encoder with a frozen
+Upweighting the Pol II loss term 8x **buys ~1% on the Pol II channel and costs ~0.1% on
+SMF** — the reallocation it is supposed to produce, consistent across all six metrics,
+and far too small to be worth having (§2). A dead end, and informative as one. Replacing the task-trained CNN DNA encoder with a frozen
 AlphaGenome trunk is **a draw on validation loss** (0.30715 vs 0.30480, slightly worse
 on all six logged metrics) at 2.4x the wall time — but, crucially, **validation loss is
 the wrong metric for judging a DNA encoder**, as
@@ -53,10 +54,13 @@ write failure).
 
 # Key Points
 
-- **Exp 1 (`pol2_loss_weight=8.0`) changes nothing.** `val/loss_pol2` 0.03238 at its
-  best epoch vs the baseline's 0.03274 — a 0.0004 difference in the channel the
-  reweighting was aimed at, with `val/loss_smf` also unchanged (0.27288 vs 0.27202).
-  Weighting is not what limits the Pol II channel.
+- **Exp 1 (`pol2_loss_weight=8.0`) moves the Pol II channel in the intended direction
+  by an amount too small to matter.** At matched epoch 99: `val/loss_pol2` 0.03237 vs
+  the baseline's 0.03276 (1.2% better) and `lift_pol2_given_smf` +0.00308 vs +0.00279
+  (10% better in relative terms), paid for with `val/loss_smf` 0.27252 vs 0.27225 (0.1%
+  worse) and both SMF lifts ~2% worse. The trade is real and in the direction the
+  reweighting predicts, but every term of it is ~0.0004 nats wide. Weighting is not
+  what limits the Pol II channel.
 - **Exp 2 (frozen AlphaGenome) is slightly worse on all six logged metrics** — total
   loss, both per-channel losses, all four cross-modal lifts — each by under 1%
   relative, at 11:44:18 vs the baseline's 04:58:15. **This is not yet a verdict.** All
@@ -107,28 +111,43 @@ server answered. Runs now log to the `SMFNet` project under
 `loss_smf` 0.272 vs `loss_pol2` 0.033, a ratio of ~8.3. Setting the weight to 8.0
 makes the two terms comparable in magnitude.
 
-**Result: no effect on either channel.**
+**Result: the intended trade happens, at a magnitude that does not matter.** Both runs
+completed 100 epochs, so the clean comparison is epoch 99 against epoch 99 (for
+reference, Exp 0's *best* epoch 84 reads `loss_smf` 0.27202 / `loss_pol2` 0.03274).
 
-| | best ep | `loss_smf` | `loss_pol2` |
-| --- | --- | --- | --- |
-| Exp 0 (`weight=1.0`) | 84 | 0.27202 | 0.03274 |
-| Exp 1 (`weight=8.0`) | 74 | 0.27288 | 0.03238 |
+| epoch 99 | Exp 0 (`weight=1.0`) | Exp 1 (`weight=8.0`) | delta | relative |
+| --- | --- | --- | --- | --- |
+| `loss_smf` | 0.27225 | 0.27252 | +0.00027 | 0.1% worse |
+| `loss_pol2` | 0.03276 | 0.03237 | −0.00039 | 1.2% better |
+| `lift_pol2_given_smf` | +0.00279 | +0.00308 | +0.00029 | 10.4% better |
+| `lift_pol2_given_smf_cre` | +0.00362 | +0.00392 | +0.00030 | 8.2% better |
+| `lift_smf_given_pol2` | +0.01565 | +0.01541 | −0.00024 | 1.6% worse |
+| `lift_smf_given_pol2_cre` | +0.01682 | +0.01650 | −0.00032 | 1.9% worse |
 
-The Pol II term improved by 0.0004 and the SMF term worsened by 0.0009. Neither is
-meaningful. The reweighting did not trade SMF accuracy for Pol II accuracy — it did
-essentially nothing, which is the more informative outcome: **the Pol II channel's
-floor is not set by its weight in the objective.** Read alongside the small
-`lift_pol2_given_smf` (+0.0028), the more likely limit is how much of the Pol II
+Every Pol II metric improved and every SMF metric degraded, which is exactly the
+capacity reallocation an 8x weight is supposed to buy — so the knob *works*, in the
+sense that it does what it says. It is simply not worth turning: the whole trade is
+~0.0004 nats wide on both sides, and the relative gain looks largest
+(10% on `lift_pol2_given_smf`) only because that lift is itself tiny. **The Pol II
+channel's floor is not set by its weight in the objective**; a 10% relative gain on a
+0.003-nat lift is not the difference between a channel that works and one that does
+not. Read alongside that small lift, the more likely limit is how much of the Pol II
 signal is predictable from sequence at all.
+
+*(An earlier revision of this note, written while Exp 1 was still at epoch 78, said the
+reweighting did "essentially nothing." With both runs at epoch 99 the directional
+pattern above is consistent across all six metrics rather than absent. The practical
+conclusion is unchanged; the characterization was wrong.)*
 
 **Run history (messy, for the record).** Job 623408 trained epochs 0-75 over 05:56:11
 and then **FAILED** with `OSError: [Errno 70] Communication error on send`, thrown by
 Lightning's CSV logger writing `metrics.csv` to NFS `/scratch` — an infrastructure
 error, not a training one (see §8). Resumed from `last.ckpt` (epoch 74) three times:
-job 643516 OOMed on a 3090, job 643849 OOMed on an A100 (§8), and job 644095 is
-running on an H100. At epoch 78 it reads `smf` 0.27297 / `pol2` 0.03241 — flat, as
-expected. **Exp 1 was still in flight when this note was written**; the conclusion is
-already stable but the epoch-99 numbers are not yet recorded here.
+job 643516 OOMed on a 3090, job 643849 OOMed on an A100 (§8), and job 644095
+**COMPLETED** on an H100 (gpu38) in 16:40:06, carrying the run from epoch 75 to 99 for
+a merged total of 100 validation epochs. The tail is flat: `loss_smf` 0.27288 at epoch
+74, 0.27264 at 90, 0.27252 at 99; `loss_pol2` 0.03238 / 0.03237 / 0.03237. The best
+epoch by the (reweighted, non-comparable) `val/loss` is 99 at 0.53160.
 
 The resume moves `csv/` aside rather than clobbering it, so the full trajectory spans
 `csv_before_resume_<ts>/metrics.csv` plus `csv/metrics.csv`. A resume also starts a
@@ -540,7 +559,6 @@ Outputs: `/scratch/diamant/chromsmf/figures/real_vs_generated_high_pol2_regions.
 - **Is amplitude compression fixable?** §7 identifies the failure mode but not a
   remedy. Worth testing: more sampling steps, a different noise schedule, or
   classifier-free-style guidance at inference. No experiment yet.
-- **Exp 1's epoch-99 numbers** are not in this note; job 644095 was still running.
 - Carried forward unchanged from the Exp 0 note: the JASPAR Pol II control gap blocking
   motif marginalization; the three multi-channel gaps in `evaluation/cre_pairs.py`,
   `evaluation/position.py` and `flank_baselines`; `val/loss` being the wrong

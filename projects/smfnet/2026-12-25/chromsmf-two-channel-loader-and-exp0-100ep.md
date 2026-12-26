@@ -455,9 +455,11 @@ CONDA_OVERRIDE_CUDA=12 pixi run -e cpu python \
   unrun. Also still open: unfreezing the trunk.
 - **`pol2_loss_weight`.** *(Answered — see
   [the follow-up note](chromsmf-pol2-weighting-alphagenome-ablation-and-generated-reads.md), §2.)*
-  Exp 1 ran it at 8.0 and it did **neither**: `loss_pol2` 0.03238 vs 0.03274 and
-  `loss_smf` 0.27288 vs 0.27202. The Pol II channel's floor is not set by its weight in
-  the objective.
+  Exp 1 ran it at 8.0 and got the intended trade at a negligible magnitude: at matched
+  epoch 99, `loss_pol2` 0.03237 vs 0.03276 and all four Pol II-side lifts up 8-10%
+  relative, against `loss_smf` 0.27252 vs 0.27225 and both SMF lifts down ~2%. Every
+  term is ~0.0004 nats. The Pol II channel's floor is not set by its weight in the
+  objective.
 - **Would more epochs help?** `lift_smf_given_pol2` was still rising at epoch 99 while
   `val/loss` had flattened, so `val/loss` is the wrong early-stopping criterion for the
   thing we care about. No run yet goes past 100.
